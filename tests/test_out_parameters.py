@@ -16,6 +16,15 @@ from typing import Any
 import pytest
 
 import tk_uia._uiacore as _uiacore
+from tests.doubles import (
+    FakeVariable,
+    FakeWidget,
+    HeldPoster,
+    RecordingStore,
+    VariablesByName,
+)
+from tests.test_item_answers import ARunOfRows, ATreeOfRows
+from tk_uia import _AnnouncesThroughTheProvider
 from tk_uia._accprop import _Variant as _AccpropVariant
 from tk_uia._uiacore import (
     _BY_ADDRESS,
@@ -27,21 +36,31 @@ from tk_uia._uiacore import (
     _S_OK,
     _SWEEP_THRESHOLD,
     _UIA_E_INVALIDOPERATION,
+    _VT_BOOL,
     _VT_BSTR,
     _VT_EMPTY,
     _VT_I4,
     ComProviderPlatform,
     _ComLayer,
+    _ExpandCollapseState_Collapsed,
+    _ExpandCollapseState_Expanded,
+    _ExpandCollapseState_LeafNode,
     _Hosted,
+    _NavigateDirection_LastChild,
+    _NavigateDirection_Parent,
+    _NavigateDirection_PreviousSibling,
     _never_raising,
     _oleaut32,
     _Shell,
     _the_row,
     _UIA_ControlTypePropertyId,
+    _UIA_IsOffscreenPropertyId,
     _UIA_NamePropertyId,
+    _UIA_ValueValuePropertyId,
     _UiaRect,
     _Variant,
 )
+from tk_uia.annotate import Annotator, PropId
 from tk_uia.patterns import Pattern
 from tk_uia.provide import (
     Blueprint,
@@ -624,3 +643,318 @@ def test_unhosting_prevents_subsequent_row_minting(slots: Any) -> None:
     # Then nothing is minted or inserted into the registry
     assert late is None
     assert container.rows == {}
+
+
+def _a_hosted_container(
+    rows: Any,
+    *,
+    hwnd: int = 0x4444,
+    poster: HeldPoster | None = None,
+    row_control_type: int = 50007,
+) -> tuple[ComProviderPlatform, _Hosted, _FakeCore, HeldPoster]:
+    fake_com, core = _a_fake_com_layer()
+    _uiacore._COM_LAYER = fake_com
+    held = poster if poster is not None else HeldPoster()
+    items = ItemsAnswers(rows, held, lambda: True)
+    blueprint = Blueprint(
+        control_type=lambda: 50008,
+        name=lambda: "Items",
+        help_text=lambda: None,
+        description=lambda: None,
+        is_enabled=lambda: True,
+        patterns={},
+        items=items,
+        row_control_type=lambda: row_control_type,
+    )
+    platform = ComProviderPlatform(_FakeSubclasses(), Trouble().note)
+    platform.host(hwnd, blueprint)
+    return platform, _BY_HWND[hwnd], core, held
+
+
+def test_row_property_value_writes_name_control_type_and_is_offscreen(
+    slots: Any,
+) -> None:
+    # Given a container with one visible row and one scrolled offscreen
+    class RowsWithOffscreen(ARunOfRows):
+        def rectangle(self, key: str) -> tuple[int, int, int, int] | None:
+            return None if key == "1" else (10, 20, 120, 15)
+
+    _, container, _, _ = _a_hosted_container(
+        RowsWithOffscreen("Visible", "Offscreen"), row_control_type=50024
+    )
+    visible = _the_row(container, "0")
+    offscreen = _the_row(container, "1")
+    assert visible is not None and offscreen is not None
+    visible_this = ctypes.addressof(visible.shells["simple"])
+    offscreen_this = ctypes.addressof(offscreen.shells["simple"])
+
+    name_var = _Variant()
+    type_var = _Variant()
+    vis_var = _Variant()
+    off_var = _Variant()
+    dirty_var = _Variant()
+    dirty_var.vt = 77
+
+    try:
+        assert (
+            slots._row_property_value(
+                visible_this, _UIA_NamePropertyId, ctypes.addressof(name_var)
+            )
+            == _S_OK
+        )
+        assert name_var.vt == _VT_BSTR
+        assert name_var.pointer
+        assert ctypes.wstring_at(name_var.pointer) == "Visible"
+
+        assert (
+            slots._row_property_value(
+                visible_this, _UIA_ControlTypePropertyId, ctypes.addressof(type_var)
+            )
+            == _S_OK
+        )
+        assert (type_var.vt, type_var.number) == (_VT_I4, 50024)
+
+        assert (
+            slots._row_property_value(
+                visible_this, _UIA_IsOffscreenPropertyId, ctypes.addressof(vis_var)
+            )
+            == _S_OK
+        )
+        assert (vis_var.vt, vis_var.truth) == (_VT_BOOL, 0)
+
+        assert (
+            slots._row_property_value(
+                offscreen_this, _UIA_IsOffscreenPropertyId, ctypes.addressof(off_var)
+            )
+            == _S_OK
+        )
+        assert (off_var.vt, off_var.truth) == (_VT_BOOL, -1)
+
+        assert (
+            slots._row_property_value(visible_this, 39999, ctypes.addressof(dirty_var))
+            == _S_OK
+        )
+        assert dirty_var.vt == _VT_EMPTY
+    finally:
+        _oleaut32().VariantClear(ctypes.byref(name_var))
+
+
+def test_single_select_rows_refuse_add_and_remove_from_selection(slots: Any) -> None:
+    # Given a single-select container
+    class SingleSelectRows(ARunOfRows):
+        def takes_more_than_one(self) -> bool:
+            return False
+
+    rows = SingleSelectRows("Alpha", "Beta")
+    _, container, _, poster = _a_hosted_container(rows)
+    row = _the_row(container, "1")
+    assert row is not None
+    sel_this = ctypes.addressof(row.shells["selection"])
+
+    # When a client attempts multi-select operations
+    added = slots._row_add_to_selection(sel_this)
+    removed = slots._row_remove_from_selection(sel_this)
+
+    # Then both refuse with UIA_E_INVALIDOPERATION and post nothing
+    assert (added, removed) == (_UIA_E_INVALIDOPERATION, _UIA_E_INVALIDOPERATION)
+    assert poster.held == []
+
+
+def test_expand_collapse_and_expand_state_for_branches_and_leaves(slots: Any) -> None:
+    # Given a treeview with a branch ("chores") and a leaf ("sweep")
+    tree_rows = ATreeOfRows()
+    _, container, _, poster = _a_hosted_container(tree_rows, row_control_type=50024)
+    branch = _the_row(container, "chores")
+    leaf = _the_row(container, "sweep")
+    assert branch is not None and leaf is not None
+    branch_this = ctypes.addressof(branch.shells["expand"])
+    leaf_this = ctypes.addressof(leaf.shells["expand"])
+    state = ctypes.c_int(-1)
+
+    # Leaf reports LeafNode and refuses Expand/Collapse
+    assert slots._row_expand_state(leaf_this, ctypes.addressof(state)) == _S_OK
+    assert state.value == _ExpandCollapseState_LeafNode
+    assert slots._row_expand(leaf_this) == _UIA_E_INVALIDOPERATION
+    assert slots._row_collapse(leaf_this) == _UIA_E_INVALIDOPERATION
+
+    # Branch starts Collapsed, becomes Expanded after Expand, then Collapsed after Collapse
+    assert slots._row_expand_state(branch_this, ctypes.addressof(state)) == _S_OK
+    assert state.value == _ExpandCollapseState_Collapsed
+
+    assert slots._row_expand(branch_this) == _S_OK
+    poster.run_everything_posted()
+    assert slots._row_expand_state(branch_this, ctypes.addressof(state)) == _S_OK
+    assert state.value == _ExpandCollapseState_Expanded
+
+    assert slots._row_collapse(branch_this) == _S_OK
+    poster.run_everything_posted()
+    assert slots._row_expand_state(branch_this, ctypes.addressof(state)) == _S_OK
+    assert state.value == _ExpandCollapseState_Collapsed
+
+
+def test_backwards_row_navigation_walks_last_child_previous_sibling_and_parent(
+    slots: Any,
+) -> None:
+    # Given a tree container with roots ("chores", "errands") and children ("sweep", "dust")
+    _, container, _, _ = _a_hosted_container(ATreeOfRows(), row_control_type=50024)
+    container_frag = ctypes.addressof(container.shells["fragment"])
+    out = ctypes.c_void_p(0)
+
+    # Container LastChild -> errands
+    assert (
+        slots._navigate(
+            container_frag, _NavigateDirection_LastChild, ctypes.addressof(out)
+        )
+        == _S_OK
+    )
+    errands = _ROW_BY_ADDRESS[int(out.value)]
+    assert errands.key == "errands"
+
+    # errands PreviousSibling -> chores
+    assert (
+        slots._row_navigate(
+            int(out.value), _NavigateDirection_PreviousSibling, ctypes.addressof(out)
+        )
+        == _S_OK
+    )
+    chores = _ROW_BY_ADDRESS[int(out.value)]
+    assert chores.key == "chores"
+
+    # chores PreviousSibling -> None (at start)
+    assert (
+        slots._row_navigate(
+            ctypes.addressof(chores.shells["fragment"]),
+            _NavigateDirection_PreviousSibling,
+            ctypes.addressof(out),
+        )
+        == _S_OK
+    )
+    assert out.value is None
+
+    # chores LastChild -> dust
+    assert (
+        slots._row_navigate(
+            ctypes.addressof(chores.shells["fragment"]),
+            _NavigateDirection_LastChild,
+            ctypes.addressof(out),
+        )
+        == _S_OK
+    )
+    dust = _ROW_BY_ADDRESS[int(out.value)]
+    assert dust.key == "dust"
+
+    # dust PreviousSibling -> sweep
+    assert (
+        slots._row_navigate(
+            ctypes.addressof(dust.shells["fragment"]),
+            _NavigateDirection_PreviousSibling,
+            ctypes.addressof(out),
+        )
+        == _S_OK
+    )
+    sweep = _ROW_BY_ADDRESS[int(out.value)]
+    assert sweep.key == "sweep"
+
+    # dust Parent -> chores; chores Parent -> container fragment
+    assert (
+        slots._row_navigate(
+            ctypes.addressof(dust.shells["fragment"]),
+            _NavigateDirection_Parent,
+            ctypes.addressof(out),
+        )
+        == _S_OK
+    )
+    assert int(out.value) == ctypes.addressof(chores.shells["fragment"])
+
+    assert (
+        slots._row_navigate(
+            ctypes.addressof(chores.shells["fragment"]),
+            _NavigateDirection_Parent,
+            ctypes.addressof(out),
+        )
+        == _S_OK
+    )
+    assert int(out.value) == container_frag
+
+
+def test_announce_selection_diffs_baseline_and_raises_the_three_uia_event_ids(
+    slots: Any,
+) -> None:
+    # Given a hosted listbox container with UIA clients listening
+    platform, container, core, _ = _a_hosted_container(
+        ARunOfRows("Alpha", "Beta", "Gamma"), hwnd=0x5555
+    )
+
+    # When selection transitions through single, duplicate, add, remove, and replace
+    platform.announce_selection(0x5555, ("0",))
+    platform.announce_selection(0x5555, ("0",))
+    platform.announce_selection(0x5555, ("0", "2"))
+    platform.announce_selection(0x5555, ("2",))
+    platform.announce_selection(0x5555, ("1",))
+
+    # Then each real transition raises the right event id on the right row shell
+    expected = [
+        (ctypes.addressof(container.rows["0"].shells["simple"]), 20012),
+        (ctypes.addressof(container.rows["2"].shells["simple"]), 20010),
+        (ctypes.addressof(container.rows["0"].shells["simple"]), 20011),
+        (ctypes.addressof(container.rows["1"].shells["simple"]), 20012),
+    ]
+    assert core.events == expected, f"selection events were {core.events}"
+
+    # And when no UIA client is listening, baseline still advances and nothing is raised
+    core.listening = False
+    core.events.clear()
+    platform.announce_selection(0x5555, ("2",))
+    assert core.events == []
+    assert container.selection_now == ("2",)
+
+
+def test_announce_change_and_the_property_changed_chain_reach_uia(slots: Any) -> None:
+    # Given a hosted widget wired end-to-end from Annotator through
+    # _AnnouncesThroughTheProvider to ComProviderPlatform.announce_change
+    fake_com, core = _a_fake_com_layer()
+    _uiacore._COM_LAYER = fake_com
+    platform = ComProviderPlatform(_FakeSubclasses(), Trouble().note)
+    hwnd = 0x6666
+    platform.host(hwnd, _a_plain_blueprint())
+    simple_addr = ctypes.addressof(_BY_HWND[hwnd].shells["simple"])
+
+    poster = HeldPoster()
+
+    class IdleRoot:
+        def after_idle(self, action: Any) -> None:
+            poster(action)
+
+    draft = FakeVariable("initial")
+    notifier = _AnnouncesThroughTheProvider(IdleRoot(), platform)
+    annotator = Annotator(
+        RecordingStore(),
+        variables=VariablesByName({"PY_VAR0": draft}),
+        notifier=notifier,
+    )
+    entry = FakeWidget("Entry", hwnd, textvariable="PY_VAR0")
+    annotator.add(entry)
+    poster.run_everything_posted()
+    core.property_events.clear()
+
+    # When the variable and the name both change
+    draft.set("revised")
+    annotator.set_name(entry, "Title")
+    poster.run_everything_posted()
+
+    # Then UIA received both property-changed events with the exact values
+    assert core.property_events == [
+        (simple_addr, _UIA_ValueValuePropertyId, _VT_BSTR, "revised"),
+        (simple_addr, _UIA_NamePropertyId, _VT_BSTR, "Title"),
+    ], f"property-changed events were {core.property_events}"
+
+    # And when no clients listen or the handle is unhosted, nothing is raised
+    core.property_events.clear()
+    core.listening = False
+    platform.announce_change(hwnd, PropId.NAME, "Silent")
+    assert core.property_events == []
+
+    core.listening = True
+    platform.unhost(hwnd)
+    platform.announce_change(hwnd, PropId.NAME, "After unhost")
+    assert core.property_events == []

@@ -53,7 +53,7 @@ def build(root: tk.Tk) -> dict[str, tk.Misc]:
     built: dict[str, tk.Misc] = {}
 
     built["tk.Label"] = tk.Label(root, text="a Label")
-    built["tk.Button"] = tk.Button(root, text="a Button")
+    built["tk.Button"] = tk.Button(root, text="a Button", command=lambda: None)
     _HELD_IN["tk.Entry"] = tk.StringVar(master=root, value="write the report")
     built["tk.Entry"] = tk.Entry(root, textvariable=_HELD_IN["tk.Entry"])
     built["tk.Text"] = tk.Text(root, width=18, height=3)

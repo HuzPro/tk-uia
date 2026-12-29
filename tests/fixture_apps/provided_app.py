@@ -141,13 +141,18 @@ def main(title: str, commands: Path) -> None:
     tk.Label(root, textvariable=chosen).pack()
 
     notebook = ttk.Notebook(root)
-    for page_name, page_words in (
-        (GENERAL_TAB, ON_THE_FIRST_PAGE),
-        (ADVANCED_TAB, ON_THE_SECOND_PAGE),
+    unshown_pages: list[tk.Misc] = []
+    for index, (page_name, page_words) in enumerate(
+        (
+            (GENERAL_TAB, ON_THE_FIRST_PAGE),
+            (ADVANCED_TAB, ON_THE_SECOND_PAGE),
+        )
     ):
         page = ttk.Frame(notebook)
         ttk.Label(page, text=page_words).pack(padx=8, pady=8)
         notebook.add(page, text=page_name)
+        if index > 0:
+            unshown_pages.append(page)
     notebook.pack(pady=4)
 
     results = tk.Listbox(root, height=3, selectmode="extended")
@@ -179,6 +184,7 @@ def main(title: str, commands: Path) -> None:
     tk.Label(root, textvariable=branch_heard).pack()
 
     root.update()
+    _every_widget_is_on_screen(root, unshown_pages)
 
     strategy = tk_uia.enable(root)
     if strategy is not Strategy.PROVIDED:
@@ -205,6 +211,35 @@ def main(title: str, commands: Path) -> None:
 def _count(tally: tk.StringVar, kind: str) -> None:
     already = int(tally.get().split()[-1])
     tally.set(presses(kind, already + 1))
+
+
+def _every_widget_is_on_screen(root: tk.Tk, unshown_pages: list[tk.Misc]) -> None:
+    """Refuse to start if the geometry manager silently dropped any widget."""
+    hidden_prefixes = tuple(str(page) for page in unshown_pages)
+    missing: list[str] = []
+
+    def walk(parent: tk.Misc) -> None:
+        for child in parent.winfo_children():
+            path = str(child)
+            if any(
+                path == prefix or path.startswith(f"{prefix}.")
+                for prefix in hidden_prefixes
+            ):
+                continue
+            if not (
+                child.winfo_ismapped()
+                and child.winfo_width() > 0
+                and child.winfo_height() > 0
+            ):
+                missing.append(f"{path} ({child.winfo_class()})")
+            walk(child)
+
+    walk(root)
+    if missing:
+        raise SystemExit(
+            f"Tk never put {missing} on screen; give the fixture window more "
+            "room so the pattern specs do not fail on a dropped widget."
+        )
 
 
 def _watching_for_commands(root: tk.Tk, results: tk.Listbox, commands: Path) -> None:
