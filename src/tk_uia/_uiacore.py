@@ -16,6 +16,8 @@ from tk_uia._subclass import WindowSubclasses
 from tk_uia.annotate import PropId
 from tk_uia.patterns import THE_PATTERN_WITH_EACH_ID, Pattern
 from tk_uia.provide import (
+    InvokeAnswers,
+    RangeAnswers,
     SelectionChange,
     ValueAnswers,
     the_selection_changes_between,
@@ -70,10 +72,12 @@ _HRESULT = ctypes.c_long
 
 _S_OK = 0
 _E_NOINTERFACE = struct.unpack("i", struct.pack("I", 0x80004002))[0]
+_E_POINTER = struct.unpack("i", struct.pack("I", 0x80004003))[0]
 _E_FAIL = struct.unpack("i", struct.pack("I", 0x80004005))[0]
 # COR_E_INVALIDOPERATION, which UIAutomationCoreApi.h names UIA_E_INVALIDOPERATION.
 _UIA_E_INVALIDOPERATION = struct.unpack("i", struct.pack("I", 0x80131509))[0]
 
+_VT_EMPTY = 0
 _VT_I4 = 3
 _VT_BSTR = 8
 _VT_BOOL = 11
@@ -109,15 +113,14 @@ _THE_SHELL_A_ROW_OFFERS_FOR_EACH_PATTERN_ID: Mapping[int, str] = {
 
 
 class _VariantPayload(ctypes.Union):
-    """VARIANT's 16-byte union, of which this package writes the first three shapes."""
+    """VARIANT's payload union: 8 bytes on 32-bit, 16 on 64-bit, 8-byte aligned."""
 
     _fields_ = (
         ("number", ctypes.c_int),
         ("truth", ctypes.c_short),
         ("pointer", ctypes.c_void_p),
-        # Never written; it is what holds the union to the 16 bytes the header
-        # gives it, so the struct around it stays 24.
-        ("whole", ctypes.c_ubyte * 16),
+        ("aligned", ctypes.c_longlong),
+        ("whole", ctypes.c_void_p * 2),
     )
 
 
@@ -162,9 +165,15 @@ class _Shell(ctypes.Structure):
 class _Hosted:
     """One widget's provider state: the blueprint, its shells, and one refcount."""
 
-    def __init__(self, hwnd: int, blueprint: Blueprint) -> None:
+    def __init__(
+        self,
+        hwnd: int,
+        blueprint: Blueprint,
+        note: Callable[[str], None] | None = None,
+    ) -> None:
         self.hwnd = hwnd
         self.blueprint = blueprint
+        self.note = note
         self.refcount = 0
         self.shells: dict[str, _Shell] = {}
         self.rows: dict[str, _HostedRow] = {}
@@ -214,7 +223,7 @@ class ComProviderPlatform:
 
     def host(self, hwnd: int, blueprint: Blueprint) -> None:
         com = _the_com_layer()
-        hosted = _Hosted(hwnd, blueprint)
+        hosted = _Hosted(hwnd, blueprint, self._note)
         for kind, vtable in com.vtables.items():
             shell = _Shell(ctypes.cast(ctypes.pointer(vtable), ctypes.c_void_p))
             hosted.shells[kind] = shell
@@ -343,22 +352,38 @@ _A_VARIANT_AT = _Variant.from_address
 _A_RECTANGLE_AT = _UiaRect.from_address
 
 
-def _write_pointer(out: int, address: int | None) -> None:
+def _write_pointer(out: int, address: int | None) -> int:
+    if not out:
+        return _E_POINTER
     _A_POINTER_AT(out).value = address
+    return _S_OK
 
 
-def _write_int(out: int, value: int) -> None:
+def _write_int(out: int, value: int) -> int:
+    if not out:
+        return _E_POINTER
     _AN_INT_AT(out).value = value
+    return _S_OK
+
+
+def _write_double(out: int, value: float) -> int:
+    if not out:
+        return _E_POINTER
+    _A_DOUBLE_AT(out).value = value
+    return _S_OK
 
 
 def _write_rectangle(
     out: int, left: float, top: float, width: float, height: float
-) -> None:
+) -> int:
+    if not out:
+        return _E_POINTER
     rectangle = _A_RECTANGLE_AT(out)
     rectangle.left = left
     rectangle.top = top
     rectangle.width = width
     rectangle.height = height
+    return _S_OK
 
 
 def _hand_out_a_row(container: _Hosted, key: str, out: int) -> None:
@@ -559,6 +584,8 @@ class _ComLayer:
         return bind
 
     def _query_interface(self, this: int, riid: int, out: int) -> int:
+        if not out or not riid:
+            return _E_POINTER
         hosted = _hosted_for(this)
         asked = ctypes.string_at(riid, 16)
         kind = self.iids.get(asked)
@@ -589,10 +616,11 @@ class _ComLayer:
         return hosted.refcount
 
     def _provider_options(self, this: int, out: int) -> int:
-        _write_int(out, _ProviderOptions_ServerSideProvider)
-        return _S_OK
+        return _write_int(out, _ProviderOptions_ServerSideProvider)
 
     def _pattern_provider(self, this: int, pattern_id: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         hosted = _hosted_for(this)
         _write_pointer(out, None)
         asked = THE_PATTERN_WITH_EACH_ID.get(pattern_id)
@@ -605,7 +633,7 @@ class _ComLayer:
                 hosted.refcount += 1
             return _S_OK
         # A button with nothing to run does not advertise a press.
-        if asked is Pattern.INVOKE and not answers.offered():
+        if isinstance(answers, InvokeAnswers) and not answers.offered():
             return _S_OK
         _write_pointer(
             out, ctypes.addressof(hosted.shells[_THE_SHELL_FOR_EACH_PATTERN[asked]])
@@ -614,8 +642,11 @@ class _ComLayer:
         return _S_OK
 
     def _property_value(self, this: int, property_id: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         hosted = _hosted_for(this)
         variant = _A_VARIANT_AT(out)
+        variant.vt = _VT_EMPTY
         blueprint = hosted.blueprint
         if property_id == _UIA_NamePropertyId:
             name = blueprint.name()
@@ -641,9 +672,11 @@ class _ComLayer:
         return _S_OK
 
     def _host_provider(self, this: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         # Written straight into the out parameter: the reference UIA hands
         # back is the caller's, with no counting done here.
-        return self.core.UiaHostProviderFromHwnd(_hosted_for(this).hwnd, out)
+        return int(self.core.UiaHostProviderFromHwnd(_hosted_for(this).hwnd, out))
 
     def _invoke(self, this: int) -> int:
         return self._with_the_answers_for(
@@ -662,7 +695,7 @@ class _ComLayer:
 
     def _set_value(self, this: int, text: str | None) -> int:
         answers = _hosted_for(this).blueprint.patterns.get(Pattern.VALUE)
-        if answers is None:
+        if not isinstance(answers, ValueAnswers):
             # A said value is the application's word about itself; nobody
             # writes the application's words for it.
             return _UIA_E_INVALIDOPERATION
@@ -670,34 +703,40 @@ class _ComLayer:
         # on a read-only widget, and a swallowed edit must not answer S_OK.
         if answers.is_read_only():
             return _UIA_E_INVALIDOPERATION
-        return self._with_the_answers_for(
-            this, Pattern.VALUE, lambda answers: answers.write(text or "")
-        )
+        try:
+            answers.write(text or "")
+        except ValueError:
+            return _UIA_E_INVALIDOPERATION
+        return _S_OK
 
     def _value(self, this: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         hosted = _hosted_for(this)
-        if hosted.blueprint.patterns.get(Pattern.VALUE) is None:
-            _write_pointer(
-                out, _oleaut32().SysAllocString(_the_value_said_for(hosted) or "")
-            )
-            return _S_OK
-
-        def answer(answers: ValueAnswers) -> None:
-            _write_pointer(out, _oleaut32().SysAllocString(answers.read()))
-
-        return self._with_the_answers_for(this, Pattern.VALUE, answer)
+        answers = hosted.blueprint.patterns.get(Pattern.VALUE)
+        text = (
+            answers.read()
+            if isinstance(answers, ValueAnswers)
+            else (_the_value_said_for(hosted) or "")
+        )
+        return _write_pointer(out, _oleaut32().SysAllocString(text))
 
     def _value_read_only(self, this: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         if _hosted_for(this).blueprint.patterns.get(Pattern.VALUE) is None:
-            _write_int(out, 1)
-            return _S_OK
+            return _write_int(out, 1)
         return self._tell_a_truth(
             this, Pattern.VALUE, out, lambda answers: answers.is_read_only()
         )
 
     def _set_range_value(self, this: int, value: float) -> int:
         answers = _hosted_for(this).blueprint.patterns.get(Pattern.RANGE_VALUE)
-        if answers is None or answers.write is None or answers.is_read_only():
+        if (
+            not isinstance(answers, RangeAnswers)
+            or answers.write is None
+            or answers.is_read_only()
+        ):
             # The documented refusal for a range nobody may set now.
             return _UIA_E_INVALIDOPERATION
         answers.write(value)
@@ -741,10 +780,11 @@ class _ComLayer:
         )
 
     def _selection_container(self, this: int, out: int) -> int:
-        _write_pointer(out, None)
-        return _S_OK
+        return _write_pointer(out, None)
 
     def _navigate(self, this: int, direction: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         hosted = _hosted_for(this)
         _write_pointer(out, None)
         items = hosted.blueprint.items
@@ -763,22 +803,21 @@ class _ComLayer:
 
     def _runtime_id(self, this: int, out: int) -> int:
         # Nothing: a fragment root has a window, and the window names it.
-        _write_pointer(out, None)
-        return _S_OK
+        return _write_pointer(out, None)
 
     def _bounding_rectangle(self, this: int, out: int) -> int:
-        _write_rectangle(out, 0.0, 0.0, 0.0, 0.0)
-        return _S_OK
+        return _write_rectangle(out, 0.0, 0.0, 0.0, 0.0)
 
     def _embedded_fragment_roots(self, this: int, out: int) -> int:
-        _write_pointer(out, None)
-        return _S_OK
+        return _write_pointer(out, None)
 
     def _set_focus(self, this: int) -> int:
         # Focus is the window's; there is nothing separate to move it to.
         return _S_OK
 
     def _fragment_root(self, this: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         hosted = _hosted_for(this)
         _write_pointer(out, ctypes.addressof(hosted.shells["fragment_root"]))
         hosted.refcount += 1
@@ -786,14 +825,14 @@ class _ComLayer:
 
     def _element_from_point(self, this: int, x: float, y: float, out: int) -> int:
         # Nothing chosen: UIA falls back to the container itself.
-        _write_pointer(out, None)
-        return _S_OK
+        return _write_pointer(out, None)
 
     def _focused_element(self, this: int, out: int) -> int:
-        _write_pointer(out, None)
-        return _S_OK
+        return _write_pointer(out, None)
 
     def _row_query_interface(self, this: int, riid: int, out: int) -> int:
+        if not out or not riid:
+            return _E_POINTER
         row = _row_for(this)
         asked = ctypes.string_at(riid, 16)
         kind = self.row_iids.get(asked)
@@ -820,6 +859,8 @@ class _ComLayer:
         return row.refcount
 
     def _row_pattern_provider(self, this: int, pattern_id: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         row = _row_for(this)
         _write_pointer(out, None)
         offered = _THE_SHELL_A_ROW_OFFERS_FOR_EACH_PATTERN_ID.get(pattern_id)
@@ -834,8 +875,11 @@ class _ComLayer:
         return _S_OK
 
     def _row_property_value(self, this: int, property_id: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         row = _row_for(this)
         variant = _A_VARIANT_AT(out)
+        variant.vt = _VT_EMPTY
         items = row.items
         if items is None:
             return _S_OK
@@ -854,10 +898,11 @@ class _ComLayer:
 
     def _row_host_provider(self, this: int, out: int) -> int:
         # No window behind a row; the container's window hosts the tree.
-        _write_pointer(out, None)
-        return _S_OK
+        return _write_pointer(out, None)
 
     def _row_navigate(self, this: int, direction: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         row = _row_for(this)
         _write_pointer(out, None)
         items = row.items
@@ -881,19 +926,25 @@ class _ComLayer:
         return _S_OK
 
     def _row_runtime_id(self, this: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         row = _row_for(this)
-        _write_pointer(out, _a_runtime_id_appending(row.number))
-        return _S_OK
+        return _write_pointer(out, _a_runtime_id_appending(row.number))
 
     def _row_bounding_rectangle(self, this: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         row = _row_for(this)
         items = row.items
         painted = items.rectangle(row.key) if items is not None else None
         left, top, width, height = painted if painted is not None else (0, 0, 0, 0)
-        _write_rectangle(out, float(left), float(top), float(width), float(height))
-        return _S_OK
+        return _write_rectangle(
+            out, float(left), float(top), float(width), float(height)
+        )
 
     def _row_fragment_root(self, this: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         row = _row_for(this)
         _write_pointer(out, ctypes.addressof(row.container.shells["fragment_root"]))
         row.container.refcount += 1
@@ -932,13 +983,16 @@ class _ComLayer:
         return _S_OK
 
     def _row_is_selected(self, this: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         row = _row_for(this)
         items = row.items
         selected = items.is_selected(row.key) if items is not None else False
-        _write_int(out, 1 if selected else 0)
-        return _S_OK
+        return _write_int(out, 1 if selected else 0)
 
     def _row_selection_container(self, this: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         row = _row_for(this)
         _write_pointer(out, ctypes.addressof(row.container.shells["simple"]))
         row.container.refcount += 1
@@ -971,6 +1025,8 @@ class _ComLayer:
         return _S_OK
 
     def _row_expand_state(self, this: int, out: int) -> int:
+        if not out:
+            return _E_POINTER
         row = _row_for(this)
         items = row.items
         if items is None or items.first_child(row.key) is None:
@@ -979,8 +1035,7 @@ class _ComLayer:
             state = _ExpandCollapseState_Expanded
         else:
             state = _ExpandCollapseState_Collapsed
-        _write_int(out, state)
-        return _S_OK
+        return _write_int(out, state)
 
     def _with_the_answers_for(self, this: int, pattern: Pattern, use: Any) -> int:
         answers = _hosted_for(this).blueprint.patterns.get(pattern)
@@ -990,27 +1045,51 @@ class _ComLayer:
         return _S_OK
 
     def _tell_a_truth(self, this: int, pattern: Pattern, out: int, read: Any) -> int:
+        if not out:
+            return _E_POINTER
         # Its own lookup rather than `_with_the_answers_for`: property reads are
         # the hot half of this file, and delegating costs a closure apiece.
         answers = _hosted_for(this).blueprint.patterns.get(pattern)
         if answers is None:
             return _UIA_E_INVALIDOPERATION
-        _write_int(out, 1 if read(answers) else 0)
-        return _S_OK
+        return _write_int(out, 1 if read(answers) else 0)
 
     def _tell_a_number(self, this: int, out: int, read: Any) -> int:
+        if not out:
+            return _E_POINTER
         answers = _hosted_for(this).blueprint.patterns.get(Pattern.RANGE_VALUE)
         if answers is None:
             return _UIA_E_INVALIDOPERATION
-        _A_DOUBLE_AT(out).value = float(read(answers))
-        return _S_OK
+        return _write_double(out, float(read(answers)))
 
 
-def _never_raising(implementation: Callable[..., int]) -> Callable[..., int]:
+def _note_for_this(this: object) -> Callable[[str], None] | None:
+    if not isinstance(this, int):
+        return None
+    hosted = _BY_ADDRESS.get(this)
+    if hosted is not None:
+        return hosted.note
+    row = _ROW_BY_ADDRESS.get(this)
+    if row is not None:
+        return row.container.note
+    return None
+
+
+def _never_raising(
+    implementation: Callable[..., int],
+    note_trouble: Callable[[str], None] | None = None,
+) -> Callable[..., int]:
+    name = getattr(implementation, "__name__", repr(implementation))
+
     def answer(*args: Any) -> int:
         try:
             return implementation(*args)
-        except Exception:  # noqa: BLE001 - a COM callback must never raise
+        except Exception as trouble:  # noqa: BLE001 - a COM callback must never raise
+            note = note_trouble
+            if note is None and args:
+                note = _note_for_this(args[0])
+            if note is not None:
+                note(f"{name}: {trouble!r}")
             return _E_FAIL
 
     return answer

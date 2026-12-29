@@ -56,16 +56,26 @@ class _Guid(ctypes.Structure):
     )
 
 
-class _Variant(ctypes.Structure):
-    """VARIANT, in the only shape used here: 24 bytes, holding a long."""
+class _VariantPayload(ctypes.Union):
+    """VARIANT's payload union: 8 bytes on 32-bit, 16 on 64-bit, 8-byte aligned."""
 
+    _fields_ = (
+        ("value", ctypes.c_long),
+        ("aligned", ctypes.c_longlong),
+        ("whole", ctypes.c_void_p * 2),
+    )
+
+
+class _Variant(ctypes.Structure):
+    """VARIANT, in the shape used here: 16 bytes on 32-bit, 24 on 64-bit."""
+
+    _anonymous_ = ("payload",)
     _fields_ = (
         ("vt", ctypes.c_ushort),
         ("reserved1", ctypes.c_ushort),
         ("reserved2", ctypes.c_ushort),
         ("reserved3", ctypes.c_ushort),
-        ("value", ctypes.c_longlong),
-        ("padding", ctypes.c_longlong),
+        ("payload", _VariantPayload),
     )
 
 
@@ -196,7 +206,7 @@ def screen_reader_running() -> bool:
 
 
 def _acc_prop_services() -> ctypes.c_void_p:
-    ole32 = ctypes.windll.ole32
+    ole32 = _ole32()
     started = ole32.CoInitializeEx(None, _COINIT_APARTMENTTHREADED)
     # S_FALSE/RPC_E_CHANGED_MODE: already in an apartment, somebody else's to
     # close, so CoUninitialize is never called.
@@ -264,25 +274,62 @@ def _clear_hwnd_props() -> Any:
     )
 
 
+_USER32: Any = None
+_OLE32: Any = None
+_GET_WINDOW_LONG: Any = None
+_SET_WINDOW_LONG: Any = None
+
+
+def _ole32() -> Any:
+    global _OLE32
+    if _OLE32 is None:
+        ole32 = ctypes.WinDLL("ole32")
+        ole32.CoInitializeEx.restype = _HOWEVER_COM_ANSWERED
+        ole32.CoInitializeEx.argtypes = (ctypes.c_void_p, ctypes.c_ulong)
+        ole32.CoCreateInstance.restype = _HOWEVER_COM_ANSWERED
+        ole32.CoCreateInstance.argtypes = (
+            ctypes.POINTER(_Guid),
+            ctypes.c_void_p,
+            ctypes.c_ulong,
+            ctypes.POINTER(_Guid),
+            ctypes.POINTER(ctypes.c_void_p),
+        )
+        _OLE32 = ole32
+    return _OLE32
+
+
 def _window_long() -> Any:
-    user32 = _user32()
-    # GetWindowLongPtrW exists only in the 64-bit user32; on 32-bit Python the
-    # non-Ptr name is the whole of the API and is already pointer-sized.
-    read = getattr(user32, "GetWindowLongPtrW", None) or user32.GetWindowLongW
-    read.restype = ctypes.c_ssize_t
-    read.argtypes = (ctypes.c_void_p, ctypes.c_int)
-    return read
+    _user32()
+    return _GET_WINDOW_LONG
 
 
 def _set_window_long() -> Any:
-    user32 = _user32()
-    write = getattr(user32, "SetWindowLongPtrW", None) or user32.SetWindowLongW
-    write.restype = ctypes.c_ssize_t
-    write.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t)
-    return write
+    _user32()
+    return _SET_WINDOW_LONG
 
 
 def _user32() -> Any:
-    # Per call rather than at import: `ctypes.windll` does not exist off
-    # Windows, and this module still has to import there.
-    return ctypes.windll.user32
+    # Built on first use rather than at import: `ctypes.WinDLL` does not exist
+    # off Windows, and a private instance avoids mutating `ctypes.windll`.
+    global _USER32, _GET_WINDOW_LONG, _SET_WINDOW_LONG
+    if _USER32 is None:
+        user32 = ctypes.WinDLL("user32")
+        user32.SystemParametersInfoW.restype = ctypes.c_int
+        user32.SystemParametersInfoW.argtypes = (
+            ctypes.c_uint,
+            ctypes.c_uint,
+            ctypes.c_void_p,
+            ctypes.c_uint,
+        )
+        # GetWindowLongPtrW exists only in the 64-bit user32; on 32-bit Python
+        # the non-Ptr name is the whole of the API and is already pointer-sized.
+        read = getattr(user32, "GetWindowLongPtrW", None) or user32.GetWindowLongW
+        read.restype = ctypes.c_ssize_t
+        read.argtypes = (ctypes.c_void_p, ctypes.c_int)
+        write = getattr(user32, "SetWindowLongPtrW", None) or user32.SetWindowLongW
+        write.restype = ctypes.c_ssize_t
+        write.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t)
+        _GET_WINDOW_LONG = read
+        _SET_WINDOW_LONG = write
+        _USER32 = user32
+    return _USER32
