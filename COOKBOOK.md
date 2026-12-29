@@ -87,9 +87,8 @@ What each line buys:
   becomes a `CheckBoxControl` whose `ToggleState` is correct and follows
   `overwrite` with nothing else said. The status line is named from `status` and
   *stays* in step with it: the label told Tk which variable it shows, so
-  `enable()` reads that off the widget and follows it. Since 0.6.0 that costs no
-  call at all. Set the variable, and what a client reads changes with what is on
-  screen.
+  `enable()` reads that off the widget and follows it. That costs no call at
+  all. Set the variable, and what a client reads changes with what is on screen.
 - `label_for(caption, entry)` says the one thing nothing can read back. An entry
   has no words of its own, and in Tk the label that names it is a *sibling*. No
   part of the toolkit records which widget a caption speaks for, so no amount of
@@ -170,7 +169,7 @@ print(tk_uia.describe(root))
 With `enable()` and the two `label_for` calls, that prints:
 
 ```
-tk-uia 0.8.0 -- what this application has told Windows it is showing
+tk-uia 0.8.1 -- what this application has told Windows it is showing
 enable() reported PROVIDED. 12 widgets under .: 11 written to, 1 not.
 6 of them answer UIA themselves with working patterns; the rest are typed and named through the proxy.
 
@@ -338,11 +337,12 @@ That is worth a great deal more than an untrue one.
   including the two cases where the answer is "use something else".
 - [Caveats worth
   knowing](https://github.com/HuzPro/tk-uia/blob/main/docs/GUIDE.md#caveats-worth-knowing):
-  a name goes stale after `config(text=...)`, disabled state is not conveyed,
-  and the rest.
+  names and enabled state are read live under `enable()`, when a plain
+  `config(text=...)` is silent to event subscribers, what stays MSAA-only, and
+  the rest.
 - [COVERAGE.md](https://github.com/HuzPro/tk-uia/blob/main/COVERAGE.md): every
   widget class in both toolkits, measured bare, after `enable()`, and after the
   naming a well-behaved application adds.
 - [The whole
   API](https://github.com/HuzPro/tk-uia/blob/main/docs/GUIDE.md#the-api):
-  seventeen calls, and most forms need three.
+  nineteen calls, and most forms need three.

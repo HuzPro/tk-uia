@@ -22,7 +22,6 @@ A_LABELLED_SCALE = "Volume"
 
 def main(title: str, _commands: Path) -> None:
     root = tk.Tk()
-    root.title(title)
 
     named = {
         A_CANVAS: tk.Canvas(root, width=120, height=40, bg="white"),
@@ -51,6 +50,8 @@ def main(title: str, _commands: Path) -> None:
     for name, widget in named.items():
         tk_uia.set_acc_name(widget, name)
 
+    root.title(title)
+    root.update_idletasks()
     root.mainloop()
 
 

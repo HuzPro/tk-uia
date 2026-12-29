@@ -14,9 +14,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install --upgrade pip
-      - run: pip install "ruff==0.16.*"
+      - run: pip install "ruff==0.16.*" "mypy>=1.10"
       - run: ruff check src tests probes
       - run: ruff format --check src tests probes
+      - run: mypy src/tk_uia
+      - run: mypy --platform win32 src/tk_uia
 
   # The `gui`-marked specs need synthetic input or the foreground, so they
   # are local-only. The unmarked window specs read a real Tk window through
@@ -32,7 +34,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.10", "3.13"]
+        python-version: ["3.10", "3.13", "3.14"]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.8.1 - 2026-12-29
+
+Hardening, cleanup, and type-checking release. No public API changes.
+
+- **Tcl 9.0 / Python 3.14 provider support.** Tcl 9.0 removed
+  `tcl_platform(threaded)` because unthreaded builds no longer exist (TIP 491),
+  which caused `enable()` on CPython 3.14 Windows builds to downgrade from
+  `Strategy.PROVIDED` to `Strategy.ANNOTATED`. `tcl_can_marshal_across_threads`
+  now falls back to `tcl::pkgconfig get threaded` and recognizes Tcl 9.0+ as
+  threaded so native UIA providers stay active.
+- **COM and 32-bit safety.** Both `VARIANT` layouts now size by pointer width
+  (16 bytes on 32-bit, 24 on 64-bit, 8-byte aligned). COM out-parameter writes
+  guard null pointers with `E_POINTER`, `_property_value` and
+  `_row_property_value` initialize `VT_EMPTY`, readonly combobox `ValueError`
+  returns `UIA_E_INVALIDOPERATION` without polluting `Trouble`, unexpected COM
+  callback failures are recorded into `Trouble`, and `_accprop` uses private
+  `WinDLL` instances instead of mutating `ctypes.windll`.
+- **Thread-safe provider registry, rollback, and churning-tree cleanup.** The
+  provider and row registries are guarded by a lock that is never held across
+  Win32, UIA, or Tcl calls. Failed `SetWindowSubclass` rolls back cleanly,
+  re-hosting an already hosted handle disconnects the prior provider first, and
+  churning containers sweep dead rows periodically while keeping row numbers
+  strictly monotonic.
+- **Tab overlays respect hidden tabs and teardown.** `Tab` records the true
+  notebook index from `tab_at()`, so hidden tabs never shift later overlays onto
+  the wrong index, and tab wiring guards notebook reads and actions against
+  `TclError` mid-teardown.
+- **Refuse-before-Tcl and clean variable lifecycle across every entry point.**
+  All mutating calls check owning-thread and toplevel refusals before touching
+  Tcl or traces, refused bindings leave no traces registered, public `forget()`
+  clears notebook tab overlays, `enable()` retains providers only under
+  `PROVIDED`, `leave_to_the_proxy()` validates its widget argument,
+  `set_automation_id()` rejects `bool` and toplevels, `_tkvars` swallows
+  `TclError` during teardown, and unsetting a declared `-textvariable` demotes
+  the ledger entry back to inferred and re-infers `-text`.
+- **Accurate `describe()` for provided progressbars.** `Pattern.RANGE_VALUE`
+  cures `Gap.NO_VALUE`, so a `ttk.Progressbar` under `PROVIDED` no longer
+  falsely reports a missing value.
+- **Tk-less import and event safety.** Deferred `tkinter` imports in the event
+  notifier and Tk adapters keep the entire non-GUI unit suite runnable when
+  `tkinter` and `_tkinter` are unavailable.
+- **Type checking, specs, and internal cleanup.** Consolidated role, pattern,
+  and Win32 lookup tables; `mypy src/tk_uia` passes with zero errors across
+  Python 3.10 through 3.14 and now runs in CI alongside Python 3.14; added unit
+  specs for row properties, navigation, selection and property-changed events,
+  registry concurrency, and sweeps; refreshed stale docs and comments.
+
 ## 0.8.0 - 2026-07-29
 
 The release where a container's contents become real elements. A listbox's

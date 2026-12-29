@@ -12,7 +12,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from tk_uia.annotate import (
     AnnotationRefused,
@@ -20,24 +20,19 @@ from tk_uia.annotate import (
     OwningThread,
     PropId,
     TkWidget,
+    _every_call_here_takes_a_widget,
     a_widget_this_package_speaks_for,
     roles_in_force,
 )
-from tk_uia.roles import Role
+from tk_uia.patterns import Pattern
+from tk_uia.roles import THE_ROLE_EACH_NUMBER_MEANS, Role
+
+if TYPE_CHECKING:
+    from tk_uia.tabs import TabWiring
 
 
 class ProviderRefused(AnnotationRefused):
     """The provider layer would not do what it was asked, and says why."""
-
-
-class Pattern(Enum):
-    """The UIA patterns a provider can honestly offer, by their pattern ids."""
-
-    INVOKE = 10000
-    VALUE = 10002
-    RANGE_VALUE = 10003
-    SELECTION_ITEM = 10010
-    TOGGLE = 10015
 
 
 # Transcribed from UIAutomationClient.h; total over Role so a chosen role
@@ -67,7 +62,18 @@ _UIA_CONTROL_TYPE_FOR_ROLE: Mapping[Role, int] = {
     Role.MENU_BUTTON: 50000,
 }
 
-_THE_ROLE_BEHIND_EACH_NUMBER: Mapping[int, Role] = {role.value: role for role in Role}
+_A_TAB_ITEM = _UIA_CONTROL_TYPE_FOR_ROLE[Role.PAGE_TAB]
+
+_A_LIST_ITEM = 50007
+_A_TREE_ITEM = 50024
+
+
+def _the_control_type_of_a_row_of(role: Role) -> int:
+    return _A_TREE_ITEM if role is Role.OUTLINE else _A_LIST_ITEM
+
+
+def _a_row_is_a_list_item() -> int:
+    return _A_LIST_ITEM
 
 
 class InvokeWiring(Protocol):
@@ -160,7 +166,7 @@ class ItemsWiring(Protocol):
     def announce_selection_to(self, say: Callable[[tuple[str, ...]], None]) -> None: ...
 
 
-Poster = Callable[[Callable[[], None]], None]
+Poster = Callable[[Callable[[], None]], object]
 """How an action reaches the Tk thread without holding the callback that asked."""
 
 
@@ -345,7 +351,7 @@ def _the_patterns_a_client_can_obtain(blueprint: Blueprint) -> tuple[Pattern, ..
     return tuple(
         pattern
         for pattern, answers in blueprint.patterns.items()
-        if pattern is not Pattern.INVOKE or answers.offered()
+        if not isinstance(answers, InvokeAnswers) or answers.offered()
     )
 
 
@@ -388,13 +394,18 @@ class Blueprint:
     help_text: Callable[[], str | None]
     description: Callable[[], str | None]
     is_enabled: Callable[[], bool]
-    is_keyboard_focusable: bool
     patterns: Mapping[Pattern, Answers]
     # Where the class has no live value of its own, a value the application
     # said (set_acc_value) is still served to clients, read-only.
     value_the_application_said: Callable[[], str | None] = _nobody_said_a_value
     # The rows a container answers for, None for a class that has no rows.
     items: ItemsAnswers | None = None
+    # What kind of element each of those rows is, read only where there are rows.
+    row_control_type: Callable[[], int] = _a_row_is_a_list_item
+
+    @property
+    def is_keyboard_focusable(self) -> bool:
+        return bool(self.patterns)
 
 
 class ProviderPlatform(Protocol):
@@ -404,7 +415,9 @@ class ProviderPlatform(Protocol):
 
     def unhost(self, hwnd: int) -> None: ...
 
-    def announce_change(self, hwnd: int, uia_property: int, now: object) -> None: ...
+    def announces(self, prop: PropId) -> bool: ...
+
+    def announce_change(self, hwnd: int, prop: PropId, now: object) -> None: ...
 
     def announce_selection(self, hwnd: int, now: tuple[str, ...]) -> None: ...
 
@@ -429,6 +442,18 @@ def answers_nothing_once_the_widget_is_gone(
     return guarded
 
 
+def answered_unless_the_widget_is_gone(
+    read: Callable[[], object],
+    gone: type[BaseException],
+    nothing: object = None,
+) -> object:
+    """The same rule answered once, for a read that is not kept as a callable."""
+    try:
+        return read()
+    except gone:
+        return nothing
+
+
 def a_press_that_returns_before_it_runs(
     post: Poster,
     action: Callable[[], None],
@@ -446,11 +471,20 @@ def a_press_that_returns_before_it_runs(
     return press
 
 
+@dataclass(frozen=True)
+class _WhatAPathAnswersWith:
+    """The handle answering for one path, and what it answers with."""
+
+    hwnd: int
+    patterns: tuple[Pattern, ...]
+    answers_rows: bool
+
+
 class ProviderLedger:
     """Which paths answer for themselves with what, and which asked not to."""
 
     def __init__(self) -> None:
-        self._hosting: dict[str, tuple[int, tuple[Pattern, ...], bool]] = {}
+        self._hosting: dict[str, _WhatAPathAnswersWith] = {}
         self._with_the_proxy: set[str] = set()
 
     def hosted(
@@ -461,22 +495,22 @@ class ProviderLedger:
         *,
         rows: bool = False,
     ) -> None:
-        self._hosting[path] = (hwnd, patterns, rows)
+        self._hosting[path] = _WhatAPathAnswersWith(hwnd, patterns, rows)
 
     def gone_from(self, path: str) -> None:
         self._hosting.pop(path, None)
 
     def hwnd_of(self, path: str) -> int | None:
         standing = self._hosting.get(path)
-        return standing[0] if standing is not None else None
+        return standing.hwnd if standing is not None else None
 
     def patterns_on(self, path: str) -> tuple[Pattern, ...]:
         standing = self._hosting.get(path)
-        return standing[1] if standing is not None else ()
+        return standing.patterns if standing is not None else ()
 
     def answers_rows_on(self, path: str) -> bool:
         standing = self._hosting.get(path)
-        return standing[2] if standing is not None else False
+        return standing.answers_rows if standing is not None else False
 
     def left_to_the_proxy(self, path: str) -> None:
         self._with_the_proxy.add(path)
@@ -505,6 +539,12 @@ class Trouble:
         return tuple(self._kept)
 
 
+class ChosenProperties(Protocol):
+    """Whatever properties the application chose, read by handle."""
+
+    def chosen(self, hwnd: int, prop: PropId) -> str | int | None: ...
+
+
 class Providers:
     """Decides which widgets answer UIA for themselves, and wires each one once."""
 
@@ -514,7 +554,7 @@ class Providers:
         wiring_for: WiringForClass,
         roles: Mapping[str, Role] | None = None,
         owner: OwningThread | None = None,
-        said: Ledger | None = None,
+        said: ChosenProperties | None = None,
     ) -> None:
         self._platform = platform
         self._wiring_for = wiring_for
@@ -573,6 +613,7 @@ class Providers:
         self.ledger.gone_from(path)
 
     def leave_to_the_proxy(self, widget: TkWidget) -> None:
+        _every_call_here_takes_a_widget(widget, "widget")
         self._owner.refuse_any_other_caller()
         path = str(widget)
         self.ledger.left_to_the_proxy(path)
@@ -588,7 +629,6 @@ class Providers:
             help_text=lambda: self._chosen_text(hwnd, PropId.HELP),
             description=lambda: self._chosen_text(hwnd, PropId.DESCRIPTION),
             is_enabled=wiring.is_enabled,
-            is_keyboard_focusable=bool(patterns),
             patterns=patterns,
             value_the_application_said=lambda: self._chosen_text(hwnd, PropId.VALUE),
             items=(
@@ -596,20 +636,20 @@ class Providers:
                 if wiring.items is not None
                 else None
             ),
+            row_control_type=lambda: _the_control_type_of_a_row_of(
+                self._role_in_force(hwnd, role)
+            ),
         )
 
     def _role_in_force(self, hwnd: int, role: Role) -> Role:
         said = self._said.chosen(hwnd, PropId.ROLE)
-        if isinstance(said, int) and said in _THE_ROLE_BEHIND_EACH_NUMBER:
-            return _THE_ROLE_BEHIND_EACH_NUMBER[said]
+        if isinstance(said, int) and said in THE_ROLE_EACH_NUMBER_MEANS:
+            return THE_ROLE_EACH_NUMBER_MEANS[said]
         return role
 
     def _chosen_text(self, hwnd: int, prop: PropId) -> str | None:
         said = self._said.chosen(hwnd, prop)
         return str(said) if said is not None else None
-
-
-_A_TAB_ITEM = 50019
 
 
 class ProvidedTabs:
@@ -618,7 +658,7 @@ class ProvidedTabs:
     def __init__(self, platform: ProviderPlatform) -> None:
         self._platform = platform
 
-    def attach(self, hwnd: int, wiring: object) -> None:
+    def attach(self, hwnd: int, wiring: TabWiring) -> None:
         select = a_press_that_returns_before_it_runs(
             wiring.post, wiring.select, wiring.still_there
         )
@@ -630,7 +670,6 @@ class ProvidedTabs:
                 help_text=lambda: None,
                 description=lambda: None,
                 is_enabled=lambda: True,
-                is_keyboard_focusable=True,
                 patterns={
                     Pattern.SELECTION_ITEM: SelectionAnswers(
                         select=select, is_selected=wiring.is_selected
@@ -659,20 +698,17 @@ class InertProviders:
 def _the_answers_this_wiring_carries(
     wiring: WidgetWiring,
 ) -> Mapping[Pattern, Answers]:
+    def posted(act: Callable[[], None]) -> Callable[[], None]:
+        return a_press_that_returns_before_it_runs(wiring.post, act, wiring.still_there)
+
     answers: dict[Pattern, Answers] = {}
     if wiring.invoke is not None:
         answers[Pattern.INVOKE] = InvokeAnswers(
-            press=a_press_that_returns_before_it_runs(
-                wiring.post, wiring.invoke.press, wiring.still_there
-            ),
-            offered=wiring.invoke.offered,
+            press=posted(wiring.invoke.press), offered=wiring.invoke.offered
         )
     if wiring.toggle is not None:
         answers[Pattern.TOGGLE] = ToggleAnswers(
-            flip=a_press_that_returns_before_it_runs(
-                wiring.post, wiring.toggle.flip, wiring.still_there
-            ),
-            is_on=wiring.toggle.is_on,
+            flip=posted(wiring.toggle.flip), is_on=wiring.toggle.is_on
         )
     if wiring.value is not None:
         answers[Pattern.VALUE] = ValueAnswers(
@@ -691,9 +727,7 @@ def _the_answers_this_wiring_carries(
         )
     if wiring.selection is not None:
         answers[Pattern.SELECTION_ITEM] = SelectionAnswers(
-            select=a_press_that_returns_before_it_runs(
-                wiring.post, wiring.selection.select, wiring.still_there
-            ),
+            select=posted(wiring.selection.select),
             is_selected=wiring.selection.is_selected,
         )
     return answers

@@ -9,11 +9,11 @@ module is platform-specific.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, cast
 
-from tk_uia.annotate import AccessibilityStore, PropId
+from tk_uia.annotate import AccessibilityStore, PropId, TkWidget
 from tk_uia.roles import Role
 
 # Bounds the search, so a notebook whose tabs are hidden costs a fixed number
@@ -37,6 +37,7 @@ class Tab:
     top: int
     width: int
     height: int
+    index: int = 0
 
     @property
     def rectangle(self) -> tuple[int, int, int, int]:
@@ -89,6 +90,7 @@ def tabs_on(strip: TabStrip) -> tuple[Tab, ...]:
             top=top,
             width=max(columns) - min(columns) + 1,
             height=bottom - top + 1,
+            index=index,
         )
         for index, columns in sorted(across.items())
     )
@@ -152,7 +154,7 @@ class TabWiring:
     text: Callable[[], str]
     select: Callable[[], None]
     is_selected: Callable[[], bool]
-    post: Callable[[Callable[[], None]], None]
+    post: Callable[[Callable[[], None]], object]
     still_there: Callable[[], bool]
 
 
@@ -176,29 +178,68 @@ class NoTabActivation:
     def detach(self, hwnd: int) -> None: ...
 
 
-def wiring_over_the_notebook(notebook: object) -> WiresATab:
+class _NotebookWidget(Protocol):
+    """A ttk.Notebook, as the tab wiring drives it."""
+
+    def winfo_id(self) -> int: ...
+
+    def tab(self, tab_id: int, option: str) -> object: ...
+
+    def select(self, tab_id: int) -> object: ...
+
+    def index(self, tab_id: str) -> int: ...
+
+    def after_idle(self, func: Callable[[], None]) -> object: ...
+
+    def winfo_exists(self) -> int: ...
+
+
+def wiring_over_the_notebook(
+    notebook: _NotebookWidget,
+    gone: type[BaseException] | tuple[type[BaseException], ...] = (),
+) -> WiresATab:
     """The wiring a real notebook widget gives each of its tabs."""
 
     def wire(position_now: Callable[[], int | None]) -> TabWiring:
         def text() -> str:
             where = position_now()
-            return "" if where is None else str(notebook.tab(where, "text"))
+            if where is None:
+                return ""
+            try:
+                return str(notebook.tab(where, "text"))
+            except gone:
+                return ""
 
         def select() -> None:
             where = position_now()
-            if where is not None:
+            if where is None:
+                return
+            try:
                 notebook.select(where)
+            except gone:
+                return
 
         def is_selected() -> bool:
             where = position_now()
-            return where is not None and notebook.index("current") == where
+            if where is None:
+                return False
+            try:
+                return bool(notebook.index("current") == where)
+            except gone:
+                return False
+
+        def still_there() -> bool:
+            try:
+                return bool(notebook.winfo_exists())
+            except gone:
+                return False
 
         return TabWiring(
             text=text,
             select=select,
             is_selected=is_selected,
             post=notebook.after_idle,
-            still_there=notebook.winfo_exists,
+            still_there=still_there,
         )
 
     return wire
@@ -251,9 +292,9 @@ class TabHandles:
 
     def position_of(self, path: str, hwnd: int) -> int | None:
         """Where this handle's tab stands right now, which is never captured."""
-        for index, handled in enumerate(self._handled.get(path, ())):
+        for handled in self._handled.get(path, ()):
             if handled.hwnd == hwnd:
-                return index
+                return handled.tab.index
         return None
 
     def forget(self, path: str) -> None:
@@ -266,10 +307,6 @@ class TabHandles:
     def on(self, path: str) -> tuple[Tab, ...]:
         """The tabs this has given handles to, for a report to say so."""
         return tuple(handled.tab for handled in self._handled.get(path, ()))
-
-    def every_handle(self) -> Iterator[int]:
-        for handled in self._handled.values():
-            yield from (one.hwnd for one in handled)
 
     def _given_a_handle(
         self, path: str, parent: int, tab: Tab, wire: WiresATab | None
@@ -313,11 +350,17 @@ class StripFor(Protocol):
 class Notebooks:
     """Every notebook in the application, and the handles standing in for its tabs."""
 
-    def __init__(self, handles: TabHandles, strip_for: StripFor) -> None:
+    def __init__(
+        self,
+        handles: TabHandles,
+        strip_for: StripFor,
+        gone: type[BaseException] | tuple[type[BaseException], ...] = (),
+    ) -> None:
         self._handles = handles
         self._strip_for = strip_for
+        self._gone = gone
 
-    def refresh(self, widget: object) -> None:
+    def refresh(self, widget: TkWidget) -> None:
         strip = self._strip_for(widget)
         if strip is None:
             return
@@ -325,7 +368,7 @@ class Notebooks:
             str(widget),
             widget.winfo_id(),
             tabs_on(strip),
-            wiring_over_the_notebook(widget),
+            wiring_over_the_notebook(cast("_NotebookWidget", widget), self._gone),
         )
 
     def forget(self, path: str) -> None:

@@ -9,7 +9,7 @@ to UI Automation. Importing this reaches for neither `tkinter` nor
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING
 
 from tk_uia.annotate import (
     AnnotationRefused,
@@ -21,14 +21,24 @@ from tk_uia.describe import Description, Gap, WidgetDescription
 from tk_uia.describe import describe as _describe
 from tk_uia.layout import NamedByTheLayout
 from tk_uia.layout import infer_names_from_layout as _names_the_layout_implies
-from tk_uia.provide import Pattern, ProviderRefused, Providers, Trouble
+from tk_uia.patterns import Pattern
+from tk_uia.provide import (
+    ProvidedTabs,
+    ProviderRefused,
+    Providers,
+    Trouble,
+)
 from tk_uia.roles import ROLE_FOR_TK_CLASS, Role
 from tk_uia.tkversion import Strategy
 
 if TYPE_CHECKING:
     import tkinter
 
-__version__ = "0.8.0"
+    from tk_uia.annotate import Notifier, PropId, ProvidedWidgets
+    from tk_uia.provide import ProviderPlatform
+    from tk_uia.tabs import TabActivation
+
+__version__ = "0.8.1"
 
 __all__ = [
     "ROLE_FOR_TK_CLASS",
@@ -100,11 +110,8 @@ def enable(root: tkinter.Misc, *, roles: Mapping[str, Role] | None = None) -> St
     from tk_uia._subclass import WindowSubclasses
     from tk_uia._tkwiring import wiring_for
     from tk_uia._uiacore import ComProviderPlatform
-    from tk_uia.provide import Providers
 
     global _providers
-    from tk_uia.provide import ProvidedTabs
-
     platform = ComProviderPlatform(WindowSubclasses(_trouble.note), _trouble.note)
     providers = Providers(
         platform, wiring_for, roles, said=_WhateverTheInstallationChose()
@@ -113,17 +120,17 @@ def enable(root: tkinter.Misc, *, roles: Mapping[str, Role] | None = None) -> St
         root,
         roles,
         providers=providers,
-        notifier=_AnnouncesThroughTheProvider(root, platform),
+        notifier=_AnnouncesThroughTheProvider(root, platform, gone=_tcl_error()),
         tab_activation=ProvidedTabs(platform),
     )
-    _providers = providers
+    _providers = providers if _installed.strategy is Strategy.PROVIDED else None
     return _installed.strategy
 
 
 def annotate_only(
     root: tkinter.Misc, *, roles: Mapping[str, Role] | None = None
 ) -> Strategy:
-    """Annotate without installing native providers, which is everything 0.6 did.
+    """Annotate without installing native providers.
 
     The escape hatch: one line here returns an application to the proxy-only
     behaviour while keeping every annotation and every binding.
@@ -151,9 +158,9 @@ def _annotate_only(
 def _install_with(
     root: tkinter.Misc,
     roles: Mapping[str, Role] | None,
-    providers: object | None,
-    notifier: object | None = None,
-    tab_activation: object | None = None,
+    providers: ProvidedWidgets | None,
+    notifier: Notifier | None = None,
+    tab_activation: TabActivation | None = None,
     providers_stood_down_because: str | None = None,
 ) -> Installation:
     from tk_uia._accprop import AccPropServicesStore
@@ -167,6 +174,7 @@ def _install_with(
     notebooks = Notebooks(
         TabHandles(store, Win32Overlays(), tab_activation),
         lambda widget: TkTabStrip(widget) if is_a_notebook(widget) else None,
+        gone=_tcl_error(),
     )
     return install(
         root,
@@ -184,10 +192,18 @@ def _install_with(
 class _WhateverTheInstallationChose:
     """The application's chosen properties, read from wherever they end up."""
 
-    def chosen(self, hwnd: int, prop: object) -> str | int | None:
+    def chosen(self, hwnd: int, prop: PropId) -> str | int | None:
         if _installed is None:
             return None
         return _installed.annotator.ledger.chosen(hwnd, prop)
+
+
+def _tcl_error() -> type[BaseException] | tuple[type[BaseException], ...]:
+    try:
+        from tkinter import TclError
+    except ImportError:
+        return ()
+    return TclError
 
 
 class _AnnouncesThroughTheProvider:
@@ -197,26 +213,24 @@ class _AnnouncesThroughTheProvider:
     own synchronous call fired is a deadlock window.
     """
 
-    _THE_UIA_PROPERTY_FOR: ClassVar[Mapping[str, int]] = {
-        "NAME": 30005,
-        "VALUE": 30045,
-    }
-
-    def __init__(self, root: tkinter.Misc, platform: object) -> None:
+    def __init__(
+        self,
+        root: tkinter.Misc,
+        platform: ProviderPlatform,
+        gone: type[BaseException] | tuple[type[BaseException], ...] = (),
+    ) -> None:
         self._root = root
         self._platform = platform
+        self._gone = gone
 
-    def changed(self, hwnd: int, prop: object, now: str | int) -> None:
-        uia_property = self._THE_UIA_PROPERTY_FOR.get(getattr(prop, "name", ""))
-        if uia_property is None:
+    def changed(self, hwnd: int, prop: PropId, now: str | int) -> None:
+        if not self._platform.announces(prop):
             return
-        from tkinter import TclError
-
         try:
             self._root.after_idle(
-                lambda: self._platform.announce_change(hwnd, uia_property, now)
+                lambda: self._platform.announce_change(hwnd, prop, now)
             )
-        except TclError:
+        except self._gone:
             # The application is tearing down; there is nobody left to tell.
             return
 
@@ -338,8 +352,10 @@ def forget(widget: tkinter.Misc | str) -> None:
     once the widget object has gone.
     """
     _annotator().forget(widget)
+    path = str(widget)
+    _the_installation().tabs.forget(path)
     if _providers is not None:
-        _providers.detach(str(widget))
+        _providers.detach(path)
 
 
 def describe(root: tkinter.Misc) -> Description:

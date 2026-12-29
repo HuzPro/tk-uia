@@ -15,7 +15,6 @@ SECOND = "Keys"
 
 def main(title: str, _commands: Path) -> None:
     root = tk.Tk()
-    root.title(title)
     root.geometry("420x240")
     root.update_idletasks()
 
@@ -36,6 +35,9 @@ def main(title: str, _commands: Path) -> None:
         ttk.Label(page, text=f"the {name} page").pack(padx=20, pady=20)
         notebook.add(page, text=name)
 
+    root.update()
+    root.title(title)
+    root.update_idletasks()
     root.mainloop()
 
 

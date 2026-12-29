@@ -80,80 +80,90 @@ def presses(kind: str, count: int) -> str:
 
 def main(title: str, commands: Path) -> None:
     root = tk.Tk()
-    root.title(title)
-    root.geometry("420x820")
+    # Two columns keep the window short enough to fit on 1024x768 CI desktops.
+    root.geometry("760x560")
 
-    tk.Label(root, text="Task list").pack(pady=6)
+    left = tk.Frame(root)
+    left.pack(side="left", fill="both", expand=True, padx=8, pady=4)
+    right = tk.Frame(root)
+    right.pack(side="left", fill="both", expand=True, padx=8, pady=4)
+
+    tk.Label(left, text="Task list").pack(pady=4)
 
     pressed = tk.StringVar(value=presses(PRESSES, _NEVER))
-    new_task = tk.Button(root, text=NEW_TASK, command=lambda: _count(pressed, PRESSES))
-    new_task.pack(pady=4)
-    tk.Label(root, textvariable=pressed).pack()
+    new_task = tk.Button(left, text=NEW_TASK, command=lambda: _count(pressed, PRESSES))
+    new_task.pack(pady=3)
+    tk.Label(left, textvariable=pressed).pack()
 
     tk.Button(
-        root,
+        left,
         text=OPEN_DIALOG,
         command=lambda: messagebox.showinfo(CONFIRMATION, "created"),
-    ).pack(pady=4)
+    ).pack(pady=3)
 
     ttk_pressed = tk.StringVar(value=presses(TTK_PRESSES, _NEVER))
-    ttk.Button(root, text=SAVE, command=lambda: _count(ttk_pressed, TTK_PRESSES)).pack(
-        pady=4
+    ttk.Button(left, text=SAVE, command=lambda: _count(ttk_pressed, TTK_PRESSES)).pack(
+        pady=3
     )
-    tk.Label(root, textvariable=ttk_pressed).pack()
+    tk.Label(left, textvariable=ttk_pressed).pack()
 
     proxy_pressed = tk.StringVar(value=presses(PROXY_PRESSES, _NEVER))
     proxy_button = tk.Button(
-        root, text=PROXY_BUTTON, command=lambda: _count(proxy_pressed, PROXY_PRESSES)
+        left, text=PROXY_BUTTON, command=lambda: _count(proxy_pressed, PROXY_PRESSES)
     )
-    proxy_button.pack(pady=4)
-    tk.Label(root, textvariable=proxy_pressed).pack()
+    proxy_button.pack(pady=3)
+    tk.Label(left, textvariable=proxy_pressed).pack()
 
     draft = tk.StringVar(value="")
-    title_entry = tk.Entry(root, width=30, textvariable=draft)
-    title_entry.pack(pady=4)
+    title_entry = tk.Entry(left, width=30, textvariable=draft)
+    title_entry.pack(pady=3)
 
-    locked_entry = tk.Entry(root, width=30)
+    locked_entry = tk.Entry(left, width=30)
     locked_entry.insert(0, LOCKED_DRAFT)
     locked_entry.config(state="readonly")
-    locked_entry.pack(pady=4)
+    locked_entry.pack(pady=3)
 
     notify = tk.IntVar(master=root, value=0)
-    tk.Checkbutton(root, text=NOTIFY, variable=notify).pack(pady=4)
+    tk.Checkbutton(left, text=NOTIFY, variable=notify).pack(pady=3)
 
     priority = tk.IntVar(master=root, value=0)
-    tk.Radiobutton(root, text=HIGH, value=1, variable=priority).pack(pady=4)
+    tk.Radiobutton(left, text=HIGH, value=1, variable=priority).pack(pady=3)
 
-    scale = tk.Scale(root, from_=0, to=10, orient="horizontal", label=VOLUME)
-    scale.pack(pady=4)
+    scale = tk.Scale(right, from_=0, to=10, orient="horizontal", label=VOLUME)
+    scale.pack(pady=3)
 
-    ttk.Progressbar(root, value=40, maximum=100).pack(pady=4)
+    ttk.Progressbar(right, value=40, maximum=100).pack(pady=3)
 
     colour = tk.StringVar(value=RED)
     combobox = ttk.Combobox(
-        root, state="readonly", values=(RED, GREEN, BLUE), textvariable=colour
+        right, state="readonly", values=(RED, GREEN, BLUE), textvariable=colour
     )
-    combobox.pack(pady=4)
+    combobox.pack(pady=3)
     chosen = tk.StringVar(value=chose(NOTHING_YET))
     combobox.bind(
         "<<ComboboxSelected>>", lambda _event: chosen.set(chose(colour.get()))
     )
-    tk.Label(root, textvariable=chosen).pack()
+    tk.Label(right, textvariable=chosen).pack()
 
-    notebook = ttk.Notebook(root)
-    for page_name, page_words in (
-        (GENERAL_TAB, ON_THE_FIRST_PAGE),
-        (ADVANCED_TAB, ON_THE_SECOND_PAGE),
+    notebook = ttk.Notebook(right)
+    unshown_pages: list[tk.Misc] = []
+    for index, (page_name, page_words) in enumerate(
+        (
+            (GENERAL_TAB, ON_THE_FIRST_PAGE),
+            (ADVANCED_TAB, ON_THE_SECOND_PAGE),
+        )
     ):
         page = ttk.Frame(notebook)
         ttk.Label(page, text=page_words).pack(padx=8, pady=8)
         notebook.add(page, text=page_name)
-    notebook.pack(pady=4)
+        if index > 0:
+            unshown_pages.append(page)
+    notebook.pack(pady=3)
 
-    results = tk.Listbox(root, height=3, selectmode="extended")
+    results = tk.Listbox(right, height=3, selectmode="extended")
     for row in RESULT_ROWS:
         results.insert("end", row)
-    results.pack(pady=4)
+    results.pack(pady=3)
     row_heard = tk.StringVar(value=picked(NOTHING_YET))
     results.bind(
         "<<ListboxSelect>>",
@@ -161,14 +171,14 @@ def main(title: str, commands: Path) -> None:
             picked(*(results.get(chosen) for chosen in results.curselection()))
         ),
     )
-    tk.Label(root, textvariable=row_heard).pack()
+    tk.Label(right, textvariable=row_heard).pack()
 
-    tree = ttk.Treeview(root, height=4, show="tree")
+    tree = ttk.Treeview(right, height=4, show="tree")
     chores = tree.insert("", "end", text=TREE_BRANCH)
     for leaf in TREE_LEAVES:
         tree.insert(chores, "end", text=leaf)
     tree.insert("", "end", text=TREE_SECOND_BRANCH)
-    tree.pack(pady=4)
+    tree.pack(pady=3)
     branch_heard = tk.StringVar(value=picked_in_tree(NOTHING_YET))
     tree.bind(
         "<<TreeviewSelect>>",
@@ -176,9 +186,10 @@ def main(title: str, commands: Path) -> None:
             picked_in_tree(*(tree.item(chosen, "text") for chosen in tree.selection()))
         ),
     )
-    tk.Label(root, textvariable=branch_heard).pack()
+    tk.Label(right, textvariable=branch_heard).pack()
 
     root.update()
+    _every_widget_is_on_screen(root, unshown_pages)
 
     strategy = tk_uia.enable(root)
     if strategy is not Strategy.PROVIDED:
@@ -198,6 +209,8 @@ def main(title: str, commands: Path) -> None:
     tk_uia.set_acc_help(new_task, THE_HELP)
     tk_uia.set_acc_description(new_task, THE_DESCRIPTION)
     tk_uia.leave_to_the_proxy(proxy_button)
+    root.title(title)
+    root.update_idletasks()
 
     root.mainloop()
 
@@ -205,6 +218,35 @@ def main(title: str, commands: Path) -> None:
 def _count(tally: tk.StringVar, kind: str) -> None:
     already = int(tally.get().split()[-1])
     tally.set(presses(kind, already + 1))
+
+
+def _every_widget_is_on_screen(root: tk.Tk, unshown_pages: list[tk.Misc]) -> None:
+    """Refuse to start if the geometry manager silently dropped any widget."""
+    hidden_prefixes = tuple(str(page) for page in unshown_pages)
+    missing: list[str] = []
+
+    def walk(parent: tk.Misc) -> None:
+        for child in parent.winfo_children():
+            path = str(child)
+            if any(
+                path == prefix or path.startswith(f"{prefix}.")
+                for prefix in hidden_prefixes
+            ):
+                continue
+            if not (
+                child.winfo_ismapped()
+                and child.winfo_width() > 0
+                and child.winfo_height() > 0
+            ):
+                missing.append(f"{path} ({child.winfo_class()})")
+            walk(child)
+
+    walk(root)
+    if missing:
+        raise SystemExit(
+            f"Tk never put {missing} on screen; give the fixture window more "
+            "room so the pattern specs do not fail on a dropped widget."
+        )
 
 
 def _watching_for_commands(root: tk.Tk, results: tk.Listbox, commands: Path) -> None:

@@ -40,6 +40,12 @@ class Role(Enum):
     MENU_BUTTON = 62
 
 
+# A table because `Role(43)` raises for a number no member carries.
+THE_ROLE_EACH_NUMBER_MEANS: Mapping[int, Role] = MappingProxyType(
+    {role.value: role for role in Role}
+)
+
+
 ROLE_FOR_TK_CLASS: Mapping[str, Role] = MappingProxyType(
     {
         # Listed, not derived: `ttk.Treeview` answers "Treeview", so the
@@ -80,8 +86,7 @@ ROLE_FOR_TK_CLASS: Mapping[str, Role] = MappingProxyType(
         "TPanedwindow": Role.GROUPING,
         "TSeparator": Role.SEPARATOR,
         "TSizegrip": Role.GRIP,
-        # A menu never maps, so this is never written; the entry exists so
-        # `describe()` reports NEVER_MAPPED instead of a missing role.
+        # Native Windows menu; never mapped as a child widget.
         "Menu": Role.MENU_POPUP,
     }
 )

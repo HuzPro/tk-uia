@@ -13,7 +13,8 @@ repository or out of it.
    The unit lane alone is not enough for a release: `_accprop.py` is untested by
    design, and the gui specs are the only thing that reads an annotation back
    out of Windows.
-2. **`ruff check src tests probes` and `ruff format --check src tests probes`.**
+2. **`ruff check src tests probes`, `ruff format --check src tests probes`, and
+   `mypy src/tk_uia`.**
 3. **`__version__` in `src/tk_uia/__init__.py` is the version you are shipping.**
    It is the single source: `[tool.hatch.version]` reads the package, the
    publish workflow refuses a tag that disagrees with it, and `describe()`
@@ -36,8 +37,8 @@ then:
 
 ```powershell
 git push origin main
-git tag -a v0.6.3 -m "0.6.3"
-git push origin v0.6.3
+git tag -a v0.8.1 -m "0.8.1"
+git push origin v0.8.1
 ```
 
 `gh run watch` or the Actions tab shows the rest. The workflow's first real step
@@ -62,7 +63,7 @@ workflow does:
 The wheel must contain the package and nothing else:
 
 ```powershell
-./.venv/Scripts/python.exe -c "import zipfile; print('\n'.join(sorted(zipfile.ZipFile('dist/tk_uia-0.6.3-py3-none-any.whl').namelist())))"
+./.venv/Scripts/python.exe -c "import zipfile; print('\n'.join(sorted(zipfile.ZipFile('dist/tk_uia-0.8.1-py3-none-any.whl').namelist())))"
 ```
 
 - `tk_uia/py.typed` is present. Without it every type annotation in the package
@@ -79,7 +80,7 @@ has never seen this repository:
 
 ```powershell
 py -m venv $env:TEMP\tk-uia-smoke
-$env:TEMP\tk-uia-smoke\Scripts\python.exe -m pip install dist\tk_uia-0.6.3-py3-none-any.whl
+$env:TEMP\tk-uia-smoke\Scripts\python.exe -m pip install dist\tk_uia-0.8.1-py3-none-any.whl
 $env:TEMP\tk-uia-smoke\Scripts\python.exe -c "import tkinter as tk, tk_uia; r = tk.Tk(); r.withdraw(); s = tk_uia.enable(r); assert s is tk_uia.Strategy.PROVIDED, s; print(tk_uia.__version__, s)"
 Remove-Item -Recurse -Force $env:TEMP\tk-uia-smoke
 ```
@@ -109,29 +110,12 @@ PyPI names are first-come, and **the first successful upload is what claims
 decision and belongs in `pyproject.toml` under `[project] name`; the import
 package stays `tk_uia` either way.
 
-## After the first publish
-
-1. **Flip the README's install instructions.** The *Install* section opens with
-   "Not on PyPI yet" and gives a clone; once the upload has succeeded that
-   sentence is false and the block becomes `pip install tk-uia`. Deliberately
-   not done in advance: a README claiming an install command that does not work
-   is worse than one that undersells.
-2. **Strike the ROADMAP entry.** *Publishing to PyPI* moves from *Next* to
-   shipped.
-3. **Cut a GitHub release** against the tag, with the CHANGELOG section as its
-   body.
-4. **Verify from the outside.** In a fresh virtual environment,
-   `pip install tk-uia` and run the same one-liner as above. An upload that
-   succeeded and a package that installs are different claims, which is the
-   distinction this whole project is about.
-
 ## Decisions that are the maintainer's, not the release process's
 
 - **`Development Status :: 3 - Alpha`** in `pyproject.toml`. Accurate today:
   no screen reader has verified the tree, which is the top ROADMAP item. Moving
   to `4 - Beta` is a judgement about that, not about the code.
-- **The Python classifiers stop at 3.13**, which is what has been tested. 3.14
-  runs the same code and is not claimed, because a classifier is a claim.
+- **The Python classifiers stop at 3.14**, matching the tested CI matrix.
 - **The README is the PyPI long description**, and PyPI does not resolve
   relative links. Every link in `README.md` that points at a repo file is
   therefore an absolute `https://github.com/HuzPro/tk-uia/blob/main/...` URL,

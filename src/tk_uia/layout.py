@@ -5,7 +5,7 @@ A guess by convention, not a fact from Tk, which is why `enable()` never makes i
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -43,6 +43,7 @@ CAPTIONS_THAT_SAY_NOTHING_ON_THEIR_OWN = frozenset(
 )
 
 _NO_WORDS_AT_ALL = ""
+_NO_VARIABLE_AT_ALL = ""
 
 # Reads as "Browse... for Export Folder".
 _WHAT_A_GENERIC_CAPTION_ACTS_ON = "{caption} for {subject}"
@@ -120,7 +121,12 @@ def _the_lines_this_row_holds(row: TkWidget) -> Iterator[tuple[TkWidget, ...]]:
     packed: list[TkWidget] = []
     gridded: dict[int, list[tuple[int, TkWidget]]] = {}
     for child in row.winfo_children():
-        placement = child.grid_info() if child.winfo_manager() == "grid" else {}
+        grid_info = getattr(child, "grid_info", None)
+        placement: Mapping[str, object] = (
+            grid_info()
+            if child.winfo_manager() == "grid" and grid_info is not None
+            else {}
+        )
         if placement:
             gridded.setdefault(int(str(placement["row"])), []).append(
                 (int(str(placement["column"])), child)
@@ -212,7 +218,7 @@ def _what_it_is_called_now(
 
 
 def _shows_a_variable(widget: TkWidget) -> bool:
-    return variable_the_widget_declares(widget) != _NO_WORDS_AT_ALL
+    return variable_the_widget_declares(widget) != _NO_VARIABLE_AT_ALL
 
 
 def _the_words(widget: TkWidget) -> str:

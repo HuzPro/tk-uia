@@ -164,3 +164,74 @@ def test_completion_offers_the_public_surface_and_nothing_else() -> None:
         f"dir() leaks names beyond __all__: "
         f"{sorted(set(offered) - set(tk_uia.__all__))}"
     )
+
+
+def test_enable_only_retains_providers_when_strategy_is_provided() -> None:
+    # Given a platform where enable() stands down to UNSUPPORTED
+    root = FakeRoot(FakeInterpreter("8.6.15", "x11", native=False))
+
+    # When accessibility is enabled
+    strategy = tk_uia.enable(root)
+
+    # Then _providers is None rather than holding an inactive Providers instance
+    assert strategy is Strategy.UNSUPPORTED
+    assert tk_uia._providers is None
+
+
+def test_public_forget_also_clears_a_notebooks_tab_overlays() -> None:
+    # Given an installed package whose tabs tracker records forget() calls
+    from tests.doubles import RecordingStore
+    from tk_uia.annotate import Annotator, Installation
+
+    forgotten_tabs: list[str] = []
+
+    class RecordingTabs:
+        def refresh(self, widget: object) -> None: ...
+
+        def forget(self, path: str) -> None:
+            forgotten_tabs.append(path)
+
+        def on(self, path: str) -> tuple[object, ...]:
+            return ()
+
+    tk_uia._installed = Installation(
+        Strategy.ANNOTATED, Annotator(RecordingStore()), tabs=RecordingTabs()
+    )
+    notebook = FakeWidget("TNotebook", _A_LABEL_HANDLE, path=".!notebook")
+
+    # When public forget() is called on the notebook
+    tk_uia.forget(notebook)
+
+    # Then the tab overlays for that path are forgotten too
+    assert forgotten_tabs == [".!notebook"]
+
+
+def test_tkvars_trace_remove_swallows_tcl_errors_during_teardown() -> None:
+    # Given a variable wrapper whose interpreter and toplevel raise during teardown
+    from tests.doubles import FakeTclError
+    from tk_uia._tkvars import _AVariableTheApplicationOwns
+
+    deleted: list[str] = []
+
+    class DyingInterpreter:
+        def call(self, *args: object) -> object:
+            raise FakeTclError("interpreter tearing down")
+
+    class DyingToplevel:
+        def deletecommand(self, name: str) -> None:
+            deleted.append(name)
+            raise FakeTclError("command already gone")
+
+    class DyingWidget:
+        tk = DyingInterpreter()
+
+        def winfo_toplevel(self) -> DyingToplevel:
+            return DyingToplevel()
+
+    variable = _AVariableTheApplicationOwns(DyingWidget(), "PY_VAR0", gone=FakeTclError)
+
+    # When trace_remove runs mid-teardown
+    variable.trace_remove("write", "cb_1")
+
+    # Then deletecommand was still attempted and neither TclError escaped
+    assert deleted == ["cb_1"]

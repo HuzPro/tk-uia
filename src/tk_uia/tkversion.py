@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from enum import Enum, auto
-from typing import Protocol
+from typing import Any, Protocol
 
 # The release TIP 733 landed in. From here on Tk answers WM_GETOBJECT itself and
 # the MSAA proxy this package annotates through is no longer in the picture.
@@ -46,10 +46,13 @@ _THE_STRATEGIES_THAT_WRITE = frozenset({Strategy.ANNOTATED, Strategy.PROVIDED})
 class TkInterpreter(Protocol):
     """The Tcl interpreter, as the gate uses it."""
 
-    def call(self, *args: object) -> object: ...
+    def call(self, cmd: Any, /, *args: Any) -> Any: ...
 
 
 _WHERE_TCL_SAYS_IF_IT_IS_THREADED = "tcl_platform(threaded)"
+
+# TIP 491 removed unthreaded builds and `tcl_platform(threaded)` in Tcl 9.0.
+_TCL_ALWAYS_THREADED_FROM = (9, 0)
 
 
 def tcl_can_marshal_across_threads(interpreter: TkInterpreter) -> bool:
@@ -58,11 +61,24 @@ def tcl_can_marshal_across_threads(interpreter: TkInterpreter) -> bool:
     Providers answer clients on whatever thread the request arrives on, which
     only a threaded Tcl carries back to the interpreter's own thread.
     """
+    for query in (
+        ("set", _WHERE_TCL_SAYS_IF_IT_IS_THREADED),
+        ("tcl::pkgconfig", "get", "threaded"),
+    ):
+        answer = _tcl_flag(interpreter, *query)
+        if answer is not None:
+            return answer
     try:
-        return str(interpreter.call("set", _WHERE_TCL_SAYS_IF_IT_IS_THREADED)) == "1"
+        return _version_of(interpreter) >= _TCL_ALWAYS_THREADED_FROM
     except Exception:  # noqa: BLE001 - this module cannot import tkinter to name TclError
-        # Old enough to have never heard the question is old enough to refuse.
         return False
+
+
+def _tcl_flag(interpreter: TkInterpreter, *args: str) -> bool | None:
+    try:
+        return str(interpreter.call(*args)) == "1"
+    except Exception:  # noqa: BLE001 - this module cannot import tkinter to name TclError
+        return None
 
 
 def strategy_for(interpreter: TkInterpreter) -> Strategy:

@@ -5,7 +5,8 @@ from __future__ import annotations
 import threading
 from collections.abc import Mapping, Sequence
 
-from tk_uia.annotate import PropId
+from tk_uia.annotate import Ledger, PropId
+from tk_uia.provide import Providers, WidgetWiring
 
 
 class RecordingStore:
@@ -245,13 +246,19 @@ class FakeInterpreter:
         windowing_system: str,
         *,
         native: bool,
-        threaded: bool = True,
+        threaded: bool | None = True,
+        pkgconfig_threaded: bool | None = None,
     ) -> None:
-        self._answers = {
+        self._answers: dict[tuple[object, ...], str] = {
             ("info", "patchlevel"): patchlevel,
             ("tk", "windowingsystem"): windowing_system,
-            ("set", "tcl_platform(threaded)"): "1" if threaded else "0",
         }
+        if threaded is not None:
+            self._answers[("set", "tcl_platform(threaded)")] = "1" if threaded else "0"
+        if pkgconfig_threaded is not None:
+            self._answers[("tcl::pkgconfig", "get", "threaded")] = (
+                "1" if pkgconfig_threaded else "0"
+            )
         self._native = native
         self._variables: dict[str, str] = {}
         self.calls: list[tuple[object, ...]] = []
@@ -349,7 +356,7 @@ class RecordingPlatform:
     def __init__(self) -> None:
         self.hosted: dict[int, object] = {}
         self.unhosted: list[int] = []
-        self.announced: list[tuple[int, int, object]] = []
+        self.announced: list[tuple[int, object, object]] = []
         self.selection_heard: list[tuple[int, tuple[str, ...]]] = []
 
     def host(self, hwnd: int, blueprint: object) -> None:
@@ -359,8 +366,11 @@ class RecordingPlatform:
         self.unhosted.append(hwnd)
         self.hosted.pop(hwnd, None)
 
-    def announce_change(self, hwnd: int, uia_property: int, now: object) -> None:
-        self.announced.append((hwnd, uia_property, now))
+    def announces(self, prop: object) -> bool:
+        return True
+
+    def announce_change(self, hwnd: int, prop: object, now: object) -> None:
+        self.announced.append((hwnd, prop, now))
 
     def announce_selection(self, hwnd: int, now: tuple[str, ...]) -> None:
         self.selection_heard.append((hwnd, now))
@@ -402,3 +412,78 @@ class RecordingProvidedWidgets:
 
     def forget(self, path: str) -> None:
         self.forgotten.append(path)
+
+
+class AnInvoke:
+    """An invoke wiring, counting presses and answering for the command it has now."""
+
+    def __init__(self, command: str = "the command the application wired") -> None:
+        self.command = command
+        self.pressed = 0
+
+    def press(self) -> None:
+        self.pressed += 1
+
+    def offered(self) -> bool:
+        return bool(self.command)
+
+
+class AToggle:
+    def __init__(self) -> None:
+        self.on = False
+
+    def flip(self) -> None:
+        self.on = not self.on
+
+    def is_on(self) -> bool:
+        return self.on
+
+
+class AValue:
+    def __init__(self, text: str = "") -> None:
+        self.text = text
+
+    def read(self) -> str:
+        return self.text
+
+    def write(self, text: str) -> None:
+        self.text = text
+
+    def is_read_only(self) -> bool:
+        return False
+
+
+class ASelection:
+    def __init__(self) -> None:
+        self.selected = False
+
+    def select(self) -> None:
+        self.selected = True
+
+    def is_selected(self) -> bool:
+        return self.selected
+
+
+def a_wiring_with(
+    widget, *, words=None, is_enabled=None, post=None, **patterns
+) -> WidgetWiring:
+    """One widget's wiring: the four every class carries, plus the patterns named."""
+    return WidgetWiring(
+        words=words if words is not None else lambda: None,
+        is_enabled=is_enabled if is_enabled is not None else lambda: True,
+        post=post if post is not None else HeldPoster(),
+        still_there=widget.winfo_exists,
+        **patterns,
+    )
+
+
+def attached(widget, platform=None, said=None, **wiring):
+    """Attach one widget through a Providers, and hand back the blueprint hosted for it."""
+    platform = platform if platform is not None else RecordingPlatform()
+    providers = Providers(
+        platform,
+        lambda _each: a_wiring_with(widget, **wiring),
+        said=said if said is not None else Ledger(),
+    )
+    providers.attach(widget)
+    return platform.hosted[widget.winfo_id()]

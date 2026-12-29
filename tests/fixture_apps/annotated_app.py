@@ -91,20 +91,22 @@ class Widgets:
 
 
 def main(title: str, commands: Path) -> None:
-    widgets = _a_window_of_classic_tk_widgets(title)
+    widgets = _a_window_of_classic_tk_widgets()
     # Mapped before accessibility is switched on: the path under test is the sweep.
     widgets.root.update()
 
     _accessibility_switched_on(widgets.root)
     _the_things_no_widget_can_say_for_itself(widgets)
     _watching_for_commands(widgets, commands)
+    # Publish the unique title only once every annotation and binding is in place.
+    widgets.root.title(title)
+    widgets.root.update_idletasks()
 
     widgets.root.mainloop()
 
 
-def _a_window_of_classic_tk_widgets(title: str) -> Widgets:
+def _a_window_of_classic_tk_widgets() -> Widgets:
     root = tk.Tk()
-    root.title(title)
     # Tall enough for every widget below: the Tk packer drops what it cannot fit.
     root.geometry("420x520")
 

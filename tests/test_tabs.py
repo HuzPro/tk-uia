@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from tests.doubles import RecordingStore
+from tests.doubles import FakeTclError, RecordingStore
 from tk_uia.annotate import PropId
 from tk_uia.roles import Role
-from tk_uia.tabs import Tab, TabHandles, tabs_on
+from tk_uia.tabs import Tab, TabHandles, tabs_on, wiring_over_the_notebook
 
 
 class FakeStrip:
@@ -124,8 +124,8 @@ def test_the_scan_finds_each_tab_where_the_notebook_says_it_is() -> None:
     found = tabs_on(a_strip_of("Alpha", "Beta"))
 
     assert found == (
-        Tab(text="Alpha", left=0, top=0, width=40, height=24),
-        Tab(text="Beta", left=40, top=0, width=40, height=24),
+        Tab(text="Alpha", left=0, top=0, width=40, height=24, index=0),
+        Tab(text="Beta", left=40, top=0, width=40, height=24, index=1),
     )
 
 
@@ -180,7 +180,7 @@ def test_a_strip_that_has_not_changed_costs_nothing_to_refresh() -> None:
 
 def test_a_tab_that_shifts_along_moves_the_window_it_already_has() -> None:
     _, windows, handles = a_notebook_of("Alpha", "Beta")
-    shifted = (Tab("Alpha", 0, 0, 40, 24), Tab("Beta", 55, 0, 40, 24))
+    shifted = (Tab("Alpha", 0, 0, 40, 24, index=0), Tab("Beta", 55, 0, 40, 24, index=1))
 
     handles.refresh(_A_NOTEBOOK, _ITS_HANDLE, shifted)
 
@@ -392,3 +392,66 @@ def test_a_surrendered_tab_is_detached_before_its_window_is_destroyed() -> None:
         "handle would answer for a dead tab"
     )
     assert the_second_handle in windows.destroyed
+
+
+def test_a_hidden_tab_does_not_shift_later_tabs_onto_its_index() -> None:
+    # Given a three-tab notebook whose middle tab (index 1) is hidden, so the
+    # strip only paints indexes 0 and 2
+    strip = FakeStrip(
+        spans={0: (0, 40), 2: (40, 80)},
+        texts={0: "Alpha", 1: "Hidden", 2: "Gamma"},
+    )
+    activation = RecordingActivation()
+    handles = TabHandles(RecordingStore(), RecordingWindows(), activation)
+    notebook = FakeNotebookWidget(["Alpha", "Hidden", "Gamma"])
+
+    handles.refresh(
+        _A_NOTEBOOK,
+        _ITS_HANDLE,
+        tabs_on(strip),
+        wiring_over_the_notebook(notebook),
+    )
+
+    # Then the second overlay resolves to notebook index 2, never list position 1
+    first_hwnd, second_hwnd = handles.handles(_A_NOTEBOOK)
+    assert handles.position_of(_A_NOTEBOOK, first_hwnd) == 0
+    assert handles.position_of(_A_NOTEBOOK, second_hwnd) == 2
+
+    second_wiring = activation.attached[second_hwnd]
+    assert second_wiring.text() == "Gamma"
+    second_wiring.select()
+    assert notebook.selected_with == [2], (
+        f"selecting the visible tab after a hidden one hit index {notebook.selected_with}"
+    )
+    assert second_wiring.is_selected() is True
+
+
+def test_tab_wiring_returns_safe_defaults_when_the_notebook_raises_tcl_error() -> None:
+    # Given a notebook whose Tk commands raise because it is mid-teardown
+    class DyingNotebook:
+        def winfo_id(self) -> int:
+            return _ITS_HANDLE
+
+        def tab(self, tab_id: int, option: str) -> str:
+            raise FakeTclError("bad window path name")
+
+        def select(self, tab_id: int) -> None:
+            raise FakeTclError("bad window path name")
+
+        def index(self, tab_id: str) -> int:
+            raise FakeTclError("bad window path name")
+
+        def after_idle(self, func) -> None:
+            func()
+
+        def winfo_exists(self) -> bool:
+            raise FakeTclError("bad window path name")
+
+    wiring = wiring_over_the_notebook(DyingNotebook(), gone=FakeTclError)(lambda: 0)
+
+    # When every callback is invoked during teardown
+    # Then each returns a safe default without propagating into COM
+    assert wiring.text() == ""
+    wiring.select()
+    assert wiring.is_selected() is False
+    assert wiring.still_there() is False

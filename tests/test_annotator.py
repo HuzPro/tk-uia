@@ -1191,3 +1191,150 @@ def test_a_value_set_by_hand_is_never_taken_back_by_a_variable_bound_before_it()
     assert contents.traces_left() == _NOTHING_STILL_LISTENING, (
         "the value binding is still registered on the variable"
     )
+
+
+def test_foreign_thread_calls_touch_neither_tk_nor_existing_or_new_traces() -> None:
+    # Given widgets with active bindings owned by this thread
+    store = RecordingStore()
+    annotator = Annotator(store)
+    name_var = FakeVariable("ready")
+    value_var = FakeVariable("draft")
+    new_var = FakeVariable("incoming")
+    label = FakeWidget("Label", _A_LABEL_HANDLE, text="Host:")
+    entry = FakeWidget("Entry", _AN_ENTRY_HANDLE)
+    annotator.add(label)
+    annotator.add(entry)
+    annotator.bind_text_variable(label, name_var)
+    annotator.bind_value_variable(entry, value_var)
+    writes_before = list(store.writes)
+
+    # When a foreign thread calls each mutating entry point
+    for call in (
+        lambda: annotator.set_name(label, "foreign"),
+        lambda: annotator.set_value(entry, "foreign"),
+        lambda: annotator.bind_text_variable(label, new_var),
+        lambda: annotator.bind_value_variable(entry, new_var),
+        lambda: annotator.label_for(label, entry),
+        lambda: annotator.set_automation_id(label, _AN_ID_THE_APPLICATION_CHOSE),
+    ):
+        failure = the_failure_raised_on_another_thread(call)
+        assert isinstance(failure, AnnotationRefused), (
+            f"expected AnnotationRefused from foreign thread, got {failure!r}"
+        )
+
+    # Then existing traces survived, new_var gained none, and nothing was written
+    assert name_var.traces_left() == _ONE_REGISTRATION
+    assert value_var.traces_left() == _ONE_REGISTRATION
+    assert new_var.traces_left() == _NOTHING_STILL_LISTENING
+    assert store.writes == writes_before
+
+
+def test_refused_toplevel_calls_never_leak_traces_or_touch_label_variables() -> None:
+    # Given a toplevel window, a caption with a variable, and a standalone variable
+    store = RecordingStore()
+    caption_var = FakeVariable("Main:")
+    standalone = FakeVariable("Title")
+    annotator = Annotator(
+        store,
+        variables=VariablesByName({_THE_VARIABLE_THE_WIDGET_DECLARES: caption_var}),
+    )
+    root = FakeWidget("Tk", _A_ROOT_HANDLE)
+    caption = FakeWidget(
+        "Label", _A_LABEL_HANDLE, textvariable=_THE_VARIABLE_THE_WIDGET_DECLARES
+    )
+
+    # When binding, labelling, or numbering a toplevel window is attempted
+    for call in (
+        lambda: annotator.bind_text_variable(root, standalone),
+        lambda: annotator.bind_value_variable(root, standalone),
+        lambda: annotator.label_for(caption, root),
+        lambda: annotator.set_automation_id(root, _AN_ID_THE_APPLICATION_CHOSE),
+    ):
+        with pytest.raises(AnnotationRefused):
+            call()
+
+    # Then zero traces leaked onto either variable and nothing was written
+    assert standalone.traces_left() == _NOTHING_STILL_LISTENING
+    assert caption_var.traces_left() == _NOTHING_STILL_LISTENING
+    assert store.writes == []
+
+
+def test_a_failing_initial_announcement_leaves_no_trace_registered() -> None:
+    # Given a store whose write raises
+    class FailingStore(RecordingStore):
+        def set_string(self, hwnd: int, prop: PropId, value: str) -> None:
+            raise OSError("SetHwndPropStr refused")
+
+    annotator = Annotator(FailingStore())
+    label = FakeWidget("Label", _A_LABEL_HANDLE)
+    status = FakeVariable("ready")
+
+    # When bind_text_variable fails during the initial announcement
+    with pytest.raises(OSError, match="refused"):
+        annotator.bind_text_variable(label, status)
+
+    # Then no trace was left behind on the variable
+    assert status.traces_left() == _NOTHING_STILL_LISTENING
+
+
+def test_a_bool_automation_id_is_refused_even_though_bool_subclasses_int() -> None:
+    # Given a button
+    store = RecordingStore()
+    annotator = Annotator(store)
+    button = FakeWidget("Button", _A_BUTTON_HANDLE, text="New Task")
+
+    # When True or False is passed as an automation id
+    for bad in (True, False):
+        with pytest.raises(TypeError, match="bool"):
+            annotator.set_automation_id(button, bad)
+
+    # Then nothing was written to GWLP_ID
+    assert store.control_id(_A_BUTTON_HANDLE) == _NO_CONTROL_ID_AT_ALL
+
+
+def test_unsetting_a_widgets_declared_textvariable_demotes_it_and_reinfer_reads_text() -> (
+    None
+):
+    # Given a label following a declared textvariable
+    store = RecordingStore()
+    status = FakeVariable("loading")
+    annotator = Annotator(
+        store, variables=VariablesByName({_THE_VARIABLE_THE_WIDGET_DECLARES: status})
+    )
+    label = FakeWidget(
+        "Label",
+        _A_LABEL_HANDLE,
+        text="loading",
+        textvariable=_THE_VARIABLE_THE_WIDGET_DECLARES,
+    )
+    annotator.add(label)
+    assert annotator.ledger.chosen(_A_LABEL_HANDLE, PropId.NAME) == "loading"
+
+    # When the application clears -textvariable and sets static -text, then re-adds
+    label.declares_a_different_variable(_DECLARED_BY_NOBODY)
+    label.says_something_else("Static heading")
+    annotator.add(label)
+    status.set("ignored")
+
+    # Then the trace is gone, the ledger no longer ranks the old value as chosen,
+    # and the widget's live -text was re-inferred
+    assert status.traces_left() == _NOTHING_STILL_LISTENING
+    assert annotator.ledger.chosen(_A_LABEL_HANDLE, PropId.NAME) is None
+    assert store.properties(_A_LABEL_HANDLE)[PropId.NAME] == "Static heading"
+
+
+def test_demote_kept_in_step_never_touches_a_name_the_application_said_itself() -> None:
+    # Given a ledger holding a hand-chosen name alongside a followed value
+    from tk_uia.annotate import Ledger, Wrote
+
+    ledger = Ledger()
+    ledger.record(_AN_ENTRY_HANDLE, PropId.NAME, "Host", Wrote.SAID_ONCE)
+    ledger.record(_AN_ENTRY_HANDLE, PropId.VALUE, "localhost", Wrote.KEPT_IN_STEP)
+
+    # When demote_kept_in_step is called on both
+    ledger.demote_kept_in_step(_AN_ENTRY_HANDLE, PropId.NAME)
+    ledger.demote_kept_in_step(_AN_ENTRY_HANDLE, PropId.VALUE)
+
+    # Then SAID_ONCE stays chosen, while KEPT_IN_STEP is demoted to INFERRED
+    assert ledger.chosen(_AN_ENTRY_HANDLE, PropId.NAME) == "Host"
+    assert ledger.chosen(_AN_ENTRY_HANDLE, PropId.VALUE) is None

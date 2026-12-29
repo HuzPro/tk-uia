@@ -11,9 +11,10 @@ import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Protocol
+from typing import Any, Final, Literal, Protocol
 
-from tk_uia.roles import ROLE_FOR_TK_CLASS, Role
+from tk_uia.patterns import Pattern
+from tk_uia.roles import ROLE_FOR_TK_CLASS, THE_ROLE_EACH_NUMBER_MEANS, Role
 from tk_uia.tkversion import Strategy, TkInterpreter, strategy_for
 
 _A_WIDGET_APPEARED = "<Map>"
@@ -22,9 +23,9 @@ _THE_TABS_CHANGED = "<<NotebookTabChanged>>"
 
 # Anything else replaces whatever Tk and the application already had bound to
 # the same event.
-_ALONGSIDE_WHAT_IS_ALREADY_BOUND = "+"
+_ALONGSIDE_WHAT_IS_ALREADY_BOUND: Final = "+"
 
-_A_WRITE = "write"
+_A_WRITE: Final = "write"
 
 # `-text` for almost everything; `-label` only for the classic `tk.Scale`,
 # which has no `-text` option. Nothing has both.
@@ -50,9 +51,6 @@ _WHAT_EVERY_TK_WIDGET_ANSWERS_TO = "winfo_class"
 _THE_WIDGET_PARAMETER = "widget"
 _THE_LABEL_PARAMETER = "label"
 
-# A table because `Role(43)` raises for a number no member carries.
-_THE_ROLE_EACH_NUMBER_MEANS: Mapping[int, Role] = {role.value: role for role in Role}
-
 
 def is_a_window(widget: TkWidget) -> bool:
     """Whether this widget is a toplevel window, whatever its class says.
@@ -63,8 +61,6 @@ def is_a_window(widget: TkWidget) -> bool:
     """
     return widget.winfo_class() != "Menu" and widget.winfo_toplevel() is widget
 
-
-_NEVER_SAID = object()
 
 # Win32's answer for "this control has no id"; anything else was put there by
 # somebody who is using it.
@@ -92,7 +88,7 @@ class PropId(Enum):
 
 
 class AccessibilityStore(Protocol):
-    """Where annotations go. The only thing in the package that knows about COM."""
+    """Where MSAA annotations go."""
 
     def set_string(self, hwnd: int, prop: PropId, value: str) -> None: ...
 
@@ -112,11 +108,11 @@ class TkWidget(Protocol):
 
     def winfo_class(self) -> str: ...
 
-    def winfo_ismapped(self) -> bool: ...
+    def winfo_ismapped(self) -> int: ...
 
     # `winfo exists` answers 0 for a path Tk no longer has, where every other
     # `winfo` subcommand raises.
-    def winfo_exists(self) -> bool: ...
+    def winfo_exists(self) -> int: ...
 
     def winfo_toplevel(self) -> TkWidget: ...
 
@@ -124,27 +120,27 @@ class TkWidget(Protocol):
 
     def winfo_manager(self) -> str: ...
 
-    def grid_info(self) -> Mapping[str, object]: ...
-
     def keys(self) -> Sequence[str]: ...
 
-    def cget(self, key: str) -> object: ...
+    def cget(self, key: str) -> Any: ...
 
 
 class TkApplication(TkWidget, Protocol):
     """A Tk root: a widget that also owns the interpreter and the bindings."""
 
-    tk: TkInterpreter
+    @property
+    def tk(self) -> TkInterpreter: ...
 
     def bind_all(
-        self, sequence: str, func: Callable[[TkEvent], object], add: str
-    ) -> None: ...
+        self, sequence: str, func: Callable[[TkEvent], object], add: Literal["+"]
+    ) -> object: ...
 
 
 class TkEvent(Protocol):
     """A Tk event, of which only the widget it happened to matters here."""
 
-    widget: TkWidget | str
+    @property
+    def widget(self) -> TkWidget | str: ...
 
 
 class TkVariable(Protocol):
@@ -154,9 +150,11 @@ class TkVariable(Protocol):
 
     # The name `trace_add` hands back is the only way to take the registration
     # off again.
-    def trace_add(self, mode: str, callback: Callable[..., object]) -> str: ...
+    def trace_add(
+        self, mode: Literal["write"], callback: Callable[[str, str, str], object], /
+    ) -> str: ...
 
-    def trace_remove(self, mode: str, callback_name: str) -> None: ...
+    def trace_remove(self, mode: Literal["write"], callback_name: str, /) -> None: ...
 
 
 class VariableCalled(Protocol):
@@ -166,12 +164,19 @@ class VariableCalled(Protocol):
     such variable: the widget is then left exactly as it was.
     """
 
-    def __call__(self, widget: object, name: str) -> TkVariable | None: ...
+    def __call__(self, widget: Any, name: str) -> TkVariable | None: ...
 
 
 def no_variables_to_follow(widget: object, name: str) -> TkVariable | None:
     """The null :class:`VariableCalled`, for an annotator wired to no Tcl."""
     return None
+
+
+class NamedTab(Protocol):
+    """A tab record, as `describe()` reads its text."""
+
+    @property
+    def text(self) -> str: ...
 
 
 class TabbedWidgets(Protocol):
@@ -181,7 +186,7 @@ class TabbedWidgets(Protocol):
 
     def forget(self, path: str) -> None: ...
 
-    def on(self, path: str) -> Sequence[object]: ...
+    def on(self, path: str) -> Sequence[NamedTab]: ...
 
 
 class NoTabs:
@@ -191,7 +196,7 @@ class NoTabs:
 
     def forget(self, path: str) -> None: ...
 
-    def on(self, path: str) -> Sequence[object]:
+    def on(self, path: str) -> Sequence[NamedTab]:
         return ()
 
 
@@ -210,13 +215,15 @@ class SaysNothing:
 class AnswersForItself(Protocol):
     """What the provider layer records per path, as the report reads it."""
 
-    def patterns_on(self, path: str) -> tuple[object, ...]: ...
+    def patterns_on(self, path: str) -> tuple[Pattern, ...]: ...
+
+    def answers_rows_on(self, path: str) -> bool: ...
 
     def is_left_to_the_proxy(self, path: str) -> bool: ...
 
 
 class _NothingAnswersForItself:
-    def patterns_on(self, path: str) -> tuple[object, ...]:
+    def patterns_on(self, path: str) -> tuple[Pattern, ...]:
         return ()
 
     def answers_rows_on(self, path: str) -> bool:
@@ -229,7 +236,8 @@ class _NothingAnswersForItself:
 class ProvidedWidgets(Protocol):
     """Whatever is making widgets answer UIA for themselves, if anything is."""
 
-    ledger: AnswersForItself
+    @property
+    def ledger(self) -> AnswersForItself: ...
 
     def attach(self, widget: TkWidget) -> None: ...
 
@@ -362,6 +370,12 @@ class Ledger:
     def record(self, hwnd: int, prop: PropId, value: str | int, source: Wrote) -> None:
         self._said.setdefault(hwnd, {})[prop] = Written(value, source)
 
+    def demote_kept_in_step(self, hwnd: int, prop: PropId) -> None:
+        """Return a followed property to inferred, leaving a chosen word untouched."""
+        written = self._said.get(hwnd, {}).get(prop)
+        if written is not None and written.source is Wrote.KEPT_IN_STEP:
+            self._said[hwnd][prop] = Written(written.value, Wrote.INFERRED)
+
     def record_automation_id(self, hwnd: int, automation_id: int) -> None:
         self._automation_ids[hwnd] = automation_id
 
@@ -417,10 +431,12 @@ class _TheCaptionAVariableHolds:
     def get(self) -> object:
         return a_caption_read_as_a_name(str(self.variable.get()))
 
-    def trace_add(self, mode: str, callback: Callable[..., object]) -> str:
+    def trace_add(
+        self, mode: Literal["write"], callback: Callable[[str, str, str], object], /
+    ) -> str:
         return self.variable.trace_add(mode, callback)
 
-    def trace_remove(self, mode: str, callback_name: str) -> None:
+    def trace_remove(self, mode: Literal["write"], callback_name: str, /) -> None:
         self.variable.trace_remove(mode, callback_name)
 
 
@@ -502,6 +518,12 @@ class Annotator:
         # and the widget would read as whichever was written last.
         self._let_go_of_the_variable_the_widget_declared(path)
         if declared == _NO_VARIABLE_AT_ALL:
+            if following is not None:
+                self.ledger.demote_kept_in_step(self._handle_of(widget), following.prop)
+                if following.prop is PropId.NAME:
+                    name = words_the_widget_shows(widget)
+                    if name:
+                        self._infer(widget, PropId.NAME, name)
             return
         variable = self._variable_called(widget, declared)
         if variable is None:
@@ -517,6 +539,8 @@ class Annotator:
 
     def set_name(self, widget: TkWidget, name: str) -> None:
         _every_call_here_takes_a_widget(widget, _THE_WIDGET_PARAMETER)
+        self._owner.refuse_any_other_caller()
+        self._refuse_a_window_that_already_names_itself(widget)
         self._the_application_has_the_last_word_on(widget, PropId.NAME)
         self._write(widget, PropId.NAME, name)
 
@@ -525,6 +549,7 @@ class Annotator:
         _every_call_here_takes_a_widget(label, _THE_LABEL_PARAMETER)
         _every_call_here_takes_a_widget(widget, _THE_WIDGET_PARAMETER)
         self._owner.refuse_any_other_caller()
+        self._refuse_a_window_that_already_names_itself(widget)
         self._refuse_a_caption_that_holds_its_own_contents(label, widget)
         variable = self._whatever_variable_the_label_declares(label)
         if variable is not None:
@@ -556,6 +581,8 @@ class Annotator:
 
     def set_value(self, widget: TkWidget, value: str) -> None:
         _every_call_here_takes_a_widget(widget, _THE_WIDGET_PARAMETER)
+        self._owner.refuse_any_other_caller()
+        self._refuse_a_window_that_already_names_itself(widget)
         self._the_application_has_the_last_word_on(widget, PropId.VALUE)
         self._write(widget, PropId.VALUE, value)
 
@@ -577,11 +604,15 @@ class Annotator:
 
     def bind_text_variable(self, widget: TkWidget, variable: TkVariable) -> None:
         _every_call_here_takes_a_widget(widget, _THE_WIDGET_PARAMETER)
+        self._owner.refuse_any_other_caller()
+        self._refuse_a_window_that_already_names_itself(widget)
         self._the_application_has_the_last_word_on(widget, PropId.NAME)
         self._keep_in_step_with(widget, variable, PropId.NAME)
 
     def bind_value_variable(self, widget: TkWidget, variable: TkVariable) -> None:
         _every_call_here_takes_a_widget(widget, _THE_WIDGET_PARAMETER)
+        self._owner.refuse_any_other_caller()
+        self._refuse_a_window_that_already_names_itself(widget)
         self._the_application_has_the_last_word_on(widget, PropId.VALUE)
         self._keep_in_step_with(widget, variable, PropId.VALUE)
 
@@ -591,6 +622,7 @@ class Annotator:
         # frames below anything the application wrote.
         _an_automation_id_is_a_number(automation_id)
         self._owner.refuse_any_other_caller()
+        self._refuse_a_window_that_already_names_itself(widget)
         hwnd = self._handle_of(widget)
         in_use = self._store.control_id(hwnd)
         if in_use == automation_id:
@@ -647,8 +679,9 @@ class Annotator:
     def _keep_in_step_with(
         self, widget: TkWidget, variable: TkVariable, prop: PropId
     ) -> _WhatAVariableIsBoundTo:
-        # Said once here as well as on every write from now on: a trace fires
-        # on the *next* change and never for the one already made.
+        # Said once here before tracing: a trace fires on the *next* change and
+        # never for the one already made, and refusing first leaves no trace behind.
+        self._announce(widget, variable, prop)
         callback_name = variable.trace_add(
             _A_WRITE,
             lambda *_: self._announce_unless_the_widget_has_gone(
@@ -657,7 +690,6 @@ class Annotator:
         )
         bound = _WhatAVariableIsBoundTo(variable, callback_name, prop)
         self._bindings.setdefault(str(widget), []).append(bound)
-        self._announce(widget, variable, prop)
         return bound
 
     def _announce_unless_the_widget_has_gone(
@@ -850,8 +882,9 @@ def install(
     notebooks = tabs if tabs is not None else NoTabs()
     provided = providers if providers is not None else NoProviders()
     annotator = Annotator(store, roles, owner, variables, notifier)
-    _follow_every_widget_tk_maps_or_destroys(root, annotator, notebooks, provided)
-    _annotate_everything_already_on_screen(root, annotator, notebooks, provided)
+    announced_to = _EverythingAWidgetIsAnnouncedTo(annotator, notebooks, provided)
+    _follow_every_widget_tk_maps_or_destroys(root, announced_to)
+    _annotate_everything_already_on_screen(root, announced_to)
     reported = Strategy.PROVIDED if providers is not None else Strategy.ANNOTATED
     return Installation(
         reported,
@@ -864,46 +897,71 @@ def install(
     )
 
 
+class _EverythingAWidgetIsAnnouncedTo:
+    """The three layers a widget's arrival and departure reach, driven as one."""
+
+    def __init__(
+        self,
+        annotator: Annotator,
+        notebooks: TabbedWidgets,
+        provided: ProvidedWidgets,
+    ) -> None:
+        self._annotator = annotator
+        self._notebooks = notebooks
+        self._provided = provided
+
+    def arrived(self, widget: TkWidget | str) -> None:
+        if isinstance(widget, str):
+            # Tk passes the path rather than the object when it can no longer
+            # resolve one.
+            return
+        self._annotator.add(widget)
+        self._notebooks.refresh(widget)
+        self._provided.attach(widget)
+
+    def left(self, widget: TkWidget | str) -> None:
+        self._annotator.forget(widget)
+        # By path, not by widget: `<Destroy>` is the one event that routinely
+        # carries a path whose widget object has already gone.
+        self._notebooks.forget(str(widget))
+        self._provided.forget(str(widget))
+
+    def tabs_changed(self, widget: TkWidget | str) -> None:
+        if isinstance(widget, str):
+            return
+        self._notebooks.refresh(widget)
+
+
 def _follow_every_widget_tk_maps_or_destroys(
-    root: TkApplication,
-    annotator: Annotator,
-    notebooks: TabbedWidgets,
-    provided: ProvidedWidgets,
+    root: TkApplication, announced_to: _EverythingAWidgetIsAnnouncedTo
 ) -> None:
     root.bind_all(
         _A_WIDGET_APPEARED,
-        lambda event: _annotate_if_there_is_still_a_widget(
-            annotator, notebooks, provided, event.widget
-        ),
+        lambda event: announced_to.arrived(event.widget),
         add=_ALONGSIDE_WHAT_IS_ALREADY_BOUND,
     )
     root.bind_all(
         _A_WIDGET_DIED,
-        lambda event: _let_go_of(annotator, notebooks, provided, event.widget),
+        lambda event: announced_to.left(event.widget),
         add=_ALONGSIDE_WHAT_IS_ALREADY_BOUND,
     )
     # A notebook's tabs are not widgets and never map, so `<Map>` says nothing
     # about one being added, removed or renamed.
     root.bind_all(
         _THE_TABS_CHANGED,
-        lambda event: _refresh_if_there_is_still_a_widget(notebooks, event.widget),
+        lambda event: announced_to.tabs_changed(event.widget),
         add=_ALONGSIDE_WHAT_IS_ALREADY_BOUND,
     )
 
 
 def _annotate_everything_already_on_screen(
-    root: TkApplication,
-    annotator: Annotator,
-    notebooks: TabbedWidgets,
-    provided: ProvidedWidgets,
+    root: TkApplication, announced_to: _EverythingAWidgetIsAnnouncedTo
 ) -> None:
     # `<Map>` fires once, on the way up: every widget already showing has had
     # its and will not get another.
     for widget in every_widget_under(root):
         if widget.winfo_ismapped():
-            annotator.add(widget)
-            notebooks.refresh(widget)
-            provided.attach(widget)
+            announced_to.arrived(widget)
 
 
 def every_widget_under(widget: TkWidget) -> Iterator[TkWidget]:
@@ -920,42 +978,6 @@ def _every_widget_under(widget: TkWidget, seen: set[str]) -> Iterator[TkWidget]:
         seen.add(path)
         yield child
         yield from _every_widget_under(child, seen)
-
-
-def _annotate_if_there_is_still_a_widget(
-    annotator: Annotator,
-    notebooks: TabbedWidgets,
-    provided: ProvidedWidgets,
-    widget: TkWidget | str,
-) -> None:
-    if isinstance(widget, str):
-        # Tk passes the path rather than the object when it can no longer
-        # resolve one.
-        return
-    annotator.add(widget)
-    notebooks.refresh(widget)
-    provided.attach(widget)
-
-
-def _refresh_if_there_is_still_a_widget(
-    notebooks: TabbedWidgets, widget: TkWidget | str
-) -> None:
-    if isinstance(widget, str):
-        return
-    notebooks.refresh(widget)
-
-
-def _let_go_of(
-    annotator: Annotator,
-    notebooks: TabbedWidgets,
-    provided: ProvidedWidgets,
-    widget: TkWidget | str,
-) -> None:
-    annotator.forget(widget)
-    # By path, not by widget: `<Destroy>` is the one event that routinely
-    # carries a path whose widget object has already gone.
-    notebooks.forget(str(widget))
-    provided.forget(str(widget))
 
 
 def _whatever_the_variable_holds(variable: TkVariable) -> str:
@@ -1011,7 +1033,7 @@ def _a_role_is_named_rather_than_numbered(role: object) -> None:
 
 
 def _whichever_role_that_number_would_have_been(role: object) -> str:
-    meant = _THE_ROLE_EACH_NUMBER_MEANS.get(role) if isinstance(role, int) else None
+    meant = THE_ROLE_EACH_NUMBER_MEANS.get(role) if isinstance(role, int) else None
     if meant is None:
         return (
             "A role decides which patterns the MSAA-to-UIA bridge offers for "
@@ -1025,7 +1047,7 @@ def _whichever_role_that_number_would_have_been(role: object) -> str:
 
 
 def _an_automation_id_is_a_number(automation_id: object) -> None:
-    if isinstance(automation_id, int):
+    if isinstance(automation_id, int) and not isinstance(automation_id, bool):
         return
     raise TypeError(
         f"automation_id must be an int, and this is a "
