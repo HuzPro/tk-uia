@@ -7,8 +7,10 @@ that cannot disagree with where the tab actually is.
 
 from __future__ import annotations
 
-import tkinter
-from tkinter import ttk
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from tkinter import ttk
 
 
 class TkTabStrip:
@@ -26,9 +28,11 @@ class TkTabStrip:
         self._notebook.update_idletasks()
 
     def tab_at(self, x: int, y: int) -> int | None:
+        from tkinter import TclError
+
         try:
             return int(self._notebook.index(f"@{x},{y}"))
-        except (tkinter.TclError, ValueError):
+        except (TclError, ValueError):
             # Tk refuses rather than answers for a point that is not on a tab,
             # which is most of a notebook. Not an error here: it is the answer.
             return None

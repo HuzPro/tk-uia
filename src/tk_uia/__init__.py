@@ -120,7 +120,7 @@ def enable(root: tkinter.Misc, *, roles: Mapping[str, Role] | None = None) -> St
         root,
         roles,
         providers=providers,
-        notifier=_AnnouncesThroughTheProvider(root, platform),
+        notifier=_AnnouncesThroughTheProvider(root, platform, gone=_tcl_error()),
         tab_activation=ProvidedTabs(platform),
     )
     _providers = providers
@@ -197,6 +197,14 @@ class _WhateverTheInstallationChose:
         return _installed.annotator.ledger.chosen(hwnd, prop)
 
 
+def _tcl_error() -> type[BaseException] | tuple[type[BaseException], ...]:
+    try:
+        from tkinter import TclError
+    except ImportError:
+        return ()
+    return TclError
+
+
 class _AnnouncesThroughTheProvider:
     """Carries a changed property to UIA clients, off the write that changed it.
 
@@ -204,20 +212,24 @@ class _AnnouncesThroughTheProvider:
     own synchronous call fired is a deadlock window.
     """
 
-    def __init__(self, root: tkinter.Misc, platform: ProviderPlatform) -> None:
+    def __init__(
+        self,
+        root: tkinter.Misc,
+        platform: ProviderPlatform,
+        gone: type[BaseException] | tuple[type[BaseException], ...] = (),
+    ) -> None:
         self._root = root
         self._platform = platform
+        self._gone = gone
 
     def changed(self, hwnd: int, prop: PropId, now: str | int) -> None:
         if not self._platform.announces(prop):
             return
-        from tkinter import TclError
-
         try:
             self._root.after_idle(
                 lambda: self._platform.announce_change(hwnd, prop, now)
             )
-        except TclError:
+        except self._gone:
             # The application is tearing down; there is nobody left to tell.
             return
 

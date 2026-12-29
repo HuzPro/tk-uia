@@ -6,10 +6,13 @@ the Tcl variable it names, silently destroying the application's data.
 
 from __future__ import annotations
 
-import tkinter
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from tk_uia.annotate import TkVariable
+
+if TYPE_CHECKING:
+    import tkinter
 
 
 class _AVariableTheApplicationOwns:
@@ -23,9 +26,11 @@ class _AVariableTheApplicationOwns:
         self._name = name
 
     def get(self) -> object:
+        from tkinter import TclError
+
         try:
             return self._interpreter.call("set", self._name)
-        except tkinter.TclError:
+        except TclError:
             # Tcl refuses to read a variable that is not there, and to a client
             # "not there" and "empty" are the same answer.
             return ""

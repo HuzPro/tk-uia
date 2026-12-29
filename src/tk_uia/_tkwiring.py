@@ -6,7 +6,6 @@ widget is mid-teardown, and its truth is proven by the gui specs.
 
 from __future__ import annotations
 
-from tkinter import TclError
 from typing import TYPE_CHECKING
 
 from tk_uia.annotate import words_the_widget_shows
@@ -329,12 +328,18 @@ _THE_PATTERN_OF_EACH_CLASS: dict[str, tuple[str, Callable[[TkWidget], object]]] 
 }
 
 
+def _tcl_error() -> type[BaseException]:
+    from tkinter import TclError
+
+    return TclError
+
+
 def _guarded(read, nothing=None):
-    return answers_nothing_once_the_widget_is_gone(read, TclError, nothing)
+    return answers_nothing_once_the_widget_is_gone(read, _tcl_error(), nothing)
 
 
 def _or_nothing(read, nothing=None):
-    return answered_unless_the_widget_is_gone(read, TclError, nothing)
+    return answered_unless_the_widget_is_gone(read, _tcl_error(), nothing)
 
 
 def _ttk_state_of(widget: TkWidget) -> Callable[[list[str]], bool] | None:
@@ -381,7 +386,7 @@ def _holds(widget: TkWidget, wanted: str) -> bool | None:
         return None
     try:
         return str(widget.getvar(variable)) == str(widget.cget(wanted))
-    except TclError:
+    except _tcl_error():
         # An inline variable nobody held gets collected and unset, which
         # a checkbutton displays as off.
         return False
