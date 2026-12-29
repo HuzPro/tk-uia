@@ -4,6 +4,12 @@
 
 Hardening, cleanup, and type-checking release. No public API changes.
 
+- **Tcl 9.0 / Python 3.14 provider support.** Tcl 9.0 removed
+  `tcl_platform(threaded)` because unthreaded builds no longer exist (TIP 491),
+  which caused `enable()` on CPython 3.14 Windows builds to downgrade from
+  `Strategy.PROVIDED` to `Strategy.ANNOTATED`. `tcl_can_marshal_across_threads`
+  now falls back to `tcl::pkgconfig get threaded` and recognizes Tcl 9.0+ as
+  threaded so native UIA providers stay active.
 - **COM and 32-bit safety.** Both `VARIANT` layouts now size by pointer width
   (16 bytes on 32-bit, 24 on 64-bit, 8-byte aligned). COM out-parameter writes
   guard null pointers with `E_POINTER`, `_property_value` and

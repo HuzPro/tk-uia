@@ -51,6 +51,9 @@ class TkInterpreter(Protocol):
 
 _WHERE_TCL_SAYS_IF_IT_IS_THREADED = "tcl_platform(threaded)"
 
+# TIP 491 removed unthreaded builds and `tcl_platform(threaded)` in Tcl 9.0.
+_TCL_ALWAYS_THREADED_FROM = (9, 0)
+
 
 def tcl_can_marshal_across_threads(interpreter: TkInterpreter) -> bool:
     """Whether a call from a foreign thread reaches this interpreter safely.
@@ -61,7 +64,14 @@ def tcl_can_marshal_across_threads(interpreter: TkInterpreter) -> bool:
     try:
         return str(interpreter.call("set", _WHERE_TCL_SAYS_IF_IT_IS_THREADED)) == "1"
     except Exception:  # noqa: BLE001 - this module cannot import tkinter to name TclError
-        # Old enough to have never heard the question is old enough to refuse.
+        pass
+    try:
+        return str(interpreter.call("tcl::pkgconfig", "get", "threaded")) == "1"
+    except Exception:  # noqa: BLE001 - this module cannot import tkinter to name TclError
+        pass
+    try:
+        return _version_of(interpreter) >= _TCL_ALWAYS_THREADED_FROM
+    except Exception:  # noqa: BLE001 - this module cannot import tkinter to name TclError
         return False
 
 

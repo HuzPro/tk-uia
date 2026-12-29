@@ -246,13 +246,19 @@ class FakeInterpreter:
         windowing_system: str,
         *,
         native: bool,
-        threaded: bool = True,
+        threaded: bool | None = True,
+        pkgconfig_threaded: bool | None = None,
     ) -> None:
-        self._answers = {
+        self._answers: dict[tuple[object, ...], str] = {
             ("info", "patchlevel"): patchlevel,
             ("tk", "windowingsystem"): windowing_system,
-            ("set", "tcl_platform(threaded)"): "1" if threaded else "0",
         }
+        if threaded is not None:
+            self._answers[("set", "tcl_platform(threaded)")] = "1" if threaded else "0"
+        if pkgconfig_threaded is not None:
+            self._answers[("tcl::pkgconfig", "get", "threaded")] = (
+                "1" if pkgconfig_threaded else "0"
+            )
         self._native = native
         self._variables: dict[str, str] = {}
         self.calls: list[tuple[object, ...]] = []

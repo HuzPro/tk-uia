@@ -102,6 +102,33 @@ def test_a_tcl_built_without_threads_is_told_apart_so_providers_can_stand_down()
     )
 
 
+def test_tcl_9_without_tcl_platform_threaded_is_still_recognized_as_threaded() -> None:
+    # TIP 491 removed tcl_platform(threaded) in Tcl 9.0 because every build is threaded.
+    with_pkgconfig = FakeInterpreter(
+        "9.0.1",
+        "win32",
+        native=False,
+        threaded=None,
+        pkgconfig_threaded=True,
+    )
+    without_pkgconfig = FakeInterpreter(
+        "9.0.1",
+        "win32",
+        native=False,
+        threaded=None,
+    )
+    old_unthreaded = FakeInterpreter(
+        "8.6.15",
+        "win32",
+        native=False,
+        threaded=None,
+    )
+
+    assert tcl_can_marshal_across_threads(with_pkgconfig) is True
+    assert tcl_can_marshal_across_threads(without_pkgconfig) is True
+    assert tcl_can_marshal_across_threads(old_unthreaded) is False
+
+
 def test_the_strategies_that_wrote_annotations_say_so_through_one_predicate() -> None:
     # Given the four ways enable() can answer
     # When each is asked whether MSAA annotations were written
