@@ -34,6 +34,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Adaptive Technologies",
     "Topic :: Software Development :: User Interfaces",
     "Typing :: Typed",
@@ -49,6 +50,7 @@ dependencies = []
 # this package's whole claim is that an application can install it and inherit
 # nothing.
 dev = [
+    "mypy>=1.10",
     "pytest>=7.4",
     "ruff==0.16.*",
     "uiautomation>=2.0; sys_platform == 'win32'",

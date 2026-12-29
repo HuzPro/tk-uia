@@ -228,9 +228,7 @@ def test_tkvars_trace_remove_swallows_tcl_errors_during_teardown() -> None:
         def winfo_toplevel(self) -> DyingToplevel:
             return DyingToplevel()
 
-    variable = _AVariableTheApplicationOwns(
-        DyingWidget(), "PY_VAR0", gone=FakeTclError
-    )
+    variable = _AVariableTheApplicationOwns(DyingWidget(), "PY_VAR0", gone=FakeTclError)
 
     # When trace_remove runs mid-teardown
     variable.trace_remove("write", "cb_1")

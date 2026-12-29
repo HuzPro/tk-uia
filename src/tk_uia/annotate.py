@@ -88,7 +88,7 @@ class PropId(Enum):
 
 
 class AccessibilityStore(Protocol):
-    """Where annotations go. The only thing in the package that knows about COM."""
+    """Where MSAA annotations go."""
 
     def set_string(self, hwnd: int, prop: PropId, value: str) -> None: ...
 

@@ -86,8 +86,7 @@ ROLE_FOR_TK_CLASS: Mapping[str, Role] = MappingProxyType(
         "TPanedwindow": Role.GROUPING,
         "TSeparator": Role.SEPARATOR,
         "TSizegrip": Role.GRIP,
-        # A menu never maps, so this is never written; the entry exists so
-        # `describe()` reports NEVER_MAPPED instead of a missing role.
+        # Native Windows menu; never mapped as a child widget.
         "Menu": Role.MENU_POPUP,
     }
 )

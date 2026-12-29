@@ -50,9 +50,10 @@ class Gap(Enum):
     )
     NOTHING_WRITTEN = (
         "mapped, its class has a role, and still nothing was written. Either "
-        "the strategy in the headline above is not ANNOTATED, in which case "
-        "nothing in this window was annotated at all, or the application has "
-        "called forget() on it, or something here has genuinely gone wrong."
+        "the strategy in the headline above is neither PROVIDED nor ANNOTATED, "
+        "in which case nothing in this window was annotated at all, or the "
+        "application has called forget() on it, or something here has "
+        "genuinely gone wrong."
     )
     UNMAPPED_SINCE_ANNOTATED = (
         "written, and not on the screen now. Everything below is still on the "
@@ -696,7 +697,7 @@ _ROLES_NOBODY_ANNOUNCES = frozenset(
 
 # The roles the MSAA-to-UIA bridge hands a ValuePattern to, which answers `''`
 # until the application says otherwise (COVERAGE.md, `patterns` column).
-# `ttk.Progressbar`'s stays `''` even after its own `-value` moves.
+# Under PROVIDED, a live Value or RangeValue pattern cures NO_VALUE below.
 _ROLES_A_CLIENT_WILL_ASK_THE_VALUE_OF = frozenset(
     {Role.TEXT, Role.COMBO_BOX, Role.SPIN_BUTTON, Role.PROGRESS_BAR}
 )

@@ -385,8 +385,8 @@ def test_a_widget_left_to_the_proxy_reads_as_annotation_alone_from_outside(
 def test_a_value_said_by_hand_reaches_a_uia_client_where_the_class_has_none(
     provided_app: RunningApp,
 ) -> None:
-    # Given a listbox, whose rows are not in the tree, carrying a value the
-    # application said about itself with set_acc_value
+    # Given a listbox, whose class carries no live value pattern of its own,
+    # carrying a value the application said about itself with set_acc_value
     import uiautomation as auto
 
     from tests.fixture_apps.provided_app import SEARCH_RESULTS, THE_SELECTED_ROW

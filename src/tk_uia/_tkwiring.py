@@ -342,7 +342,9 @@ def _guarded(read: Callable[[], _T], nothing: _T) -> Callable[[], _T]: ...
 
 
 @overload
-def _guarded(read: Callable[[], _T], nothing: None = None) -> Callable[[], _T | None]: ...
+def _guarded(
+    read: Callable[[], _T], nothing: None = None
+) -> Callable[[], _T | None]: ...
 
 
 def _guarded(read: Callable[[], Any], nothing: Any = None) -> Callable[[], Any]:

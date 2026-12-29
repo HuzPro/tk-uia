@@ -15,7 +15,6 @@ from typing import Any
 
 import pytest
 
-import tk_uia._uiacore as _uiacore
 from tests.doubles import (
     FakeVariable,
     FakeWidget,
@@ -24,7 +23,7 @@ from tests.doubles import (
     VariablesByName,
 )
 from tests.test_item_answers import ARunOfRows, ATreeOfRows
-from tk_uia import _AnnouncesThroughTheProvider
+from tk_uia import _AnnouncesThroughTheProvider, _uiacore
 from tk_uia._accprop import _Variant as _AccpropVariant
 from tk_uia._uiacore import (
     _BY_ADDRESS,
@@ -97,9 +96,7 @@ def slots() -> Iterator[Any]:
     _uiacore._COM_LAYER = standing_com
 
 
-def _a_widget_answering_with(
-    *, note: Any = None, **patterns: object
-) -> int:
+def _a_widget_answering_with(*, note: Any = None, **patterns: object) -> int:
     """One hosted widget, and the `this` pointer UIA would call its slots with."""
     blueprint = Blueprint(
         control_type=lambda: _A_CHECK_BUTTON_CONTROL,
@@ -155,9 +152,7 @@ def test_a_name_reaches_the_variant_as_a_bstr_and_a_control_type_as_a_number(
 
         # Then each landed in the caller's VARIANT, tagged the way COM requires
         assert named.vt == _VT_BSTR, f"a name tagged {named.vt} is not a string to COM"
-        assert named.pointer, (
-            "the BSTR pointer is null, so the name marshalled nowhere"
-        )
+        assert named.pointer, "the BSTR pointer is null, so the name marshalled nowhere"
         assert ctypes.wstring_at(named.pointer) == "Bold", (
             f"the BSTR carried {ctypes.wstring_at(named.pointer)!r} instead of 'Bold'"
         )
