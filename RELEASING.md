@@ -115,7 +115,7 @@ package stays `tk_uia` either way.
 - **`Development Status :: 3 - Alpha`** in `pyproject.toml`. Accurate today:
   no screen reader has verified the tree, which is the top ROADMAP item. Moving
   to `4 - Beta` is a judgement about that, not about the code.
-- **The Python classifiers stop at 3.14**, matching the tested CI matrix.
+- **The Python classifiers stop at 3.15**, matching the tested CI matrix.
 - **The README is the PyPI long description**, and PyPI does not resolve
   relative links. Every link in `README.md` that points at a repo file is
   therefore an absolute `https://github.com/HuzPro/tk-uia/blob/main/...` URL,

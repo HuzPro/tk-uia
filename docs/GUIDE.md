@@ -977,7 +977,7 @@ Windows-only unit specs (`tests/test_com_diagnostics.py` and
 `ctypes` machinery (`WINFUNCTYPE`, `SysAllocString`) but no desktop.
 
 CI runs `ruff` and `mypy` on Ubuntu and `pytest -m "not gui"` on
-{Ubuntu, Windows} x {3.10, 3.13, 3.14}. The **Ubuntu lane is the meaningful one**: it
+{Ubuntu, Windows} x {3.10, 3.13, 3.14, 3.15}. The **Ubuntu lane is the meaningful one**: it
 proves this package imports and runs where there is no Tk and no Windows, which
 matters because it is installed at runtime inside somebody else's application.
 The Windows lane also runs the tree-only window specs against real Tk fixture
