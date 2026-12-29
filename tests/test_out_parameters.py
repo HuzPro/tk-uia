@@ -9,26 +9,34 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import threading
 from collections.abc import Iterator
 from typing import Any
 
 import pytest
 
+import tk_uia._uiacore as _uiacore
 from tk_uia._accprop import _Variant as _AccpropVariant
 from tk_uia._uiacore import (
     _BY_ADDRESS,
+    _BY_HWND,
     _E_FAIL,
     _E_POINTER,
+    _REGISTRY_LOCK,
+    _ROW_BY_ADDRESS,
     _S_OK,
+    _SWEEP_THRESHOLD,
     _UIA_E_INVALIDOPERATION,
     _VT_BSTR,
     _VT_EMPTY,
     _VT_I4,
+    ComProviderPlatform,
     _ComLayer,
     _Hosted,
     _never_raising,
     _oleaut32,
     _Shell,
+    _the_row,
     _UIA_ControlTypePropertyId,
     _UIA_NamePropertyId,
     _UiaRect,
@@ -37,6 +45,7 @@ from tk_uia._uiacore import (
 from tk_uia.patterns import Pattern
 from tk_uia.provide import (
     Blueprint,
+    ItemsAnswers,
     RangeAnswers,
     ToggleAnswers,
     Trouble,
@@ -55,10 +64,18 @@ _WHATEVER_WAS_IN_THE_BUFFER_BEFORE = 999
 @pytest.fixture
 def slots() -> Iterator[Any]:
     """The slot bodies, with no COM layer loaded: none of these touch the vtables."""
-    standing = dict(_BY_ADDRESS)
+    standing_by_address = dict(_BY_ADDRESS)
+    standing_by_hwnd = dict(_BY_HWND)
+    standing_rows = dict(_ROW_BY_ADDRESS)
+    standing_com = _uiacore._COM_LAYER
     yield object.__new__(_ComLayer)
     _BY_ADDRESS.clear()
-    _BY_ADDRESS.update(standing)
+    _BY_ADDRESS.update(standing_by_address)
+    _BY_HWND.clear()
+    _BY_HWND.update(standing_by_hwnd)
+    _ROW_BY_ADDRESS.clear()
+    _ROW_BY_ADDRESS.update(standing_rows)
+    _uiacore._COM_LAYER = standing_com
 
 
 def _a_widget_answering_with(
@@ -330,3 +347,280 @@ def test_variant_layout_matches_the_platform_pointer_size_and_eight_byte_alignme
             f"{variant_type} alignment is {ctypes.alignment(variant_type)}, "
             f"expected {expected_alignment}"
         )
+
+
+class _FakeCore:
+    """Stand-in for UIAutomationCore.dll recording disconnects and events."""
+
+    def __init__(self, *, listening: bool = True) -> None:
+        self.listening = listening
+        self.returned: list[tuple[int, int, int, int | None]] = []
+        self.disconnected: list[int] = []
+        self.events: list[tuple[int, int]] = []
+        self.property_events: list[tuple[int, int, int, object]] = []
+        self.saw_lock_held = False
+
+    def UiaClientsAreListening(self) -> int:
+        return 1 if self.listening else 0
+
+    def UiaReturnRawElementProvider(
+        self, hwnd: int, wparam: int, lparam: int, provider: int | None
+    ) -> int:
+        if _REGISTRY_LOCK.locked():
+            self.saw_lock_held = True
+        self.returned.append((hwnd, wparam, lparam, provider))
+        return 1
+
+    def UiaDisconnectProvider(self, provider: int) -> int:
+        if _REGISTRY_LOCK.locked():
+            self.saw_lock_held = True
+        self.disconnected.append(provider)
+        return _S_OK
+
+    def UiaRaiseAutomationEvent(self, provider: int, event_id: int) -> int:
+        if _REGISTRY_LOCK.locked():
+            self.saw_lock_held = True
+        self.events.append((provider, event_id))
+        return _S_OK
+
+    def UiaRaiseAutomationPropertyChangedEvent(
+        self, provider: int, property_id: int, old: _Variant, new: _Variant
+    ) -> int:
+        if _REGISTRY_LOCK.locked():
+            self.saw_lock_held = True
+        value: object = None
+        if new.vt == _VT_BSTR and new.pointer:
+            value = ctypes.wstring_at(new.pointer)
+        elif new.vt == _VT_I4:
+            value = new.number
+        elif new.vt == 11:
+            value = bool(new.truth)
+        self.property_events.append((provider, property_id, new.vt, value))
+        return _S_OK
+
+
+def _a_fake_com_layer(*, listening: bool = True) -> tuple[Any, _FakeCore]:
+    core = _FakeCore(listening=listening)
+    vtable_names = (
+        "simple",
+        "invoke",
+        "toggle",
+        "value",
+        "range",
+        "selection",
+        "fragment",
+        "fragment_root",
+    )
+    row_vtable_names = ("simple", "fragment", "selection", "scroll", "expand")
+    fake = type(
+        "FakeComLayer",
+        (),
+        {
+            "core": core,
+            "vtables": {name: ctypes.c_void_p(0) for name in vtable_names},
+            "row_vtables": {name: ctypes.c_void_p(0) for name in row_vtable_names},
+        },
+    )()
+    return fake, core
+
+
+class _FakeSubclasses:
+    def __init__(self, *, fail_host: bool = False) -> None:
+        self.fail_host = fail_host
+        self.installed: list[int] = []
+        self.removed: list[int] = []
+
+    def put_in_the_path_of(self, hwnd: int, respond: Any, gone: Any) -> None:
+        if self.fail_host:
+            raise OSError("SetWindowSubclass failed")
+        self.installed.append(hwnd)
+
+    def step_out_of(self, hwnd: int) -> None:
+        self.removed.append(hwnd)
+
+
+def _a_plain_blueprint(*, items: ItemsAnswers | None = None) -> Blueprint:
+    return Blueprint(
+        control_type=lambda: _A_CHECK_BUTTON_CONTROL,
+        name=lambda: "Widget",
+        help_text=lambda: None,
+        description=lambda: None,
+        is_enabled=lambda: True,
+        patterns={},
+        items=items,
+    )
+
+
+def test_failed_subclass_rolls_back_registry_entries_completely(slots: Any) -> None:
+    # Given a subclass layer that fails when attaching to a window handle
+    fake_com, _ = _a_fake_com_layer()
+    _uiacore._COM_LAYER = fake_com
+    before_addresses = set(_BY_ADDRESS)
+    platform = ComProviderPlatform(_FakeSubclasses(fail_host=True), Trouble().note)
+
+    # When host() fails at SetWindowSubclass
+    with pytest.raises(OSError, match="SetWindowSubclass"):
+        platform.host(0xBEEF, _a_plain_blueprint())
+
+    # Then neither _BY_HWND nor _BY_ADDRESS retains any leaked registration
+    assert 0xBEEF not in _BY_HWND
+    assert set(_BY_ADDRESS) == before_addresses
+
+
+def test_rehosting_an_already_hosted_hwnd_unhosts_the_prior_provider_first(
+    slots: Any,
+) -> None:
+    # Given a handle already hosting a provider with a minted row
+    fake_com, core = _a_fake_com_layer()
+    _uiacore._COM_LAYER = fake_com
+    platform = ComProviderPlatform(_FakeSubclasses(), Trouble().note)
+    platform.host(0xCAFE, _a_plain_blueprint())
+    first = _BY_HWND[0xCAFE]
+    first_row = _the_row(first, "0")
+    assert first_row is not None
+    first_shell_addrs = {ctypes.addressof(s) for s in first.shells.values()}
+    first_row_addrs = {ctypes.addressof(s) for s in first_row.shells.values()}
+
+    # When the same hwnd is hosted again
+    platform.host(0xCAFE, _a_plain_blueprint())
+
+    # Then the prior provider and its row were disconnected and removed first
+    assert first.unhosted is True
+    assert _BY_HWND[0xCAFE] is not first
+    assert not (first_shell_addrs & set(_BY_ADDRESS))
+    assert not (first_row_addrs & set(_ROW_BY_ADDRESS))
+    assert ctypes.addressof(first.shells["simple"]) in core.disconnected
+    assert ctypes.addressof(first_row.shells["simple"]) in core.disconnected
+    assert core.saw_lock_held is False
+
+
+def test_concurrent_row_minting_returns_stable_identities_and_monotonic_unique_numbers(
+    slots: Any,
+) -> None:
+    # Given a hosted container accessed concurrently from several threads
+    fake_com, _ = _a_fake_com_layer()
+    _uiacore._COM_LAYER = fake_com
+    platform = ComProviderPlatform(_FakeSubclasses(), Trouble().note)
+    platform.host(0x1111, _a_plain_blueprint())
+    container = _BY_HWND[0x1111]
+
+    keys = [f"k-{i}" for i in range(60)]
+    results: list[list[Any]] = [[] for _ in range(8)]
+    barrier = threading.Barrier(len(results))
+
+    def worker(slot: int) -> None:
+        barrier.wait()
+        for key in keys:
+            results[slot].append(_the_row(container, key))
+
+    threads = [threading.Thread(target=worker, args=(i,)) for i in range(len(results))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    # Then every thread got the exact same _HostedRow for every key, and
+    # every distinct key got a unique strictly positive monotonic number
+    for index in range(len(keys)):
+        identities = {row for thread_rows in results for row in (thread_rows[index],)}
+        assert len(identities) == 1
+    numbers = [row.number for row in container.rows.values()]
+    assert sorted(numbers) == list(range(1, len(keys) + 1))
+
+
+def test_churning_tree_sweeps_dead_rows_without_reusing_numbers_or_holding_lock(
+    slots: Any,
+) -> None:
+    # Given a container whose items report which keys are still live
+    fake_com, core = _a_fake_com_layer()
+    _uiacore._COM_LAYER = fake_com
+    live_keys: set[str] = set()
+    saw_lock_in_still_there = False
+
+    class ChurningItems:
+        def exists(self, key: str) -> bool:
+            nonlocal saw_lock_in_still_there
+            if _REGISTRY_LOCK.locked():
+                saw_lock_in_still_there = True
+            return key in live_keys
+
+        def roots(self) -> tuple[str, ...]:
+            return tuple(sorted(live_keys))
+
+        def children(self, key: str) -> tuple[str, ...]:
+            return ()
+
+        def parent(self, key: str) -> str | None:
+            return None
+
+        def words(self, key: str) -> str | None:
+            return key
+
+        def select(self, key: str) -> None: ...
+        def is_selected(self, key: str) -> bool:
+            return False
+
+        def show(self, key: str) -> None: ...
+        def rectangle(self, key: str) -> tuple[int, int, int, int] | None:
+            return None
+
+        def is_open(self, key: str) -> bool:
+            return False
+
+        def open(self, key: str) -> None: ...
+        def close(self, key: str) -> None: ...
+        def takes_more_than_one(self) -> bool:
+            return False
+
+        def add_to_selection(self, key: str) -> None: ...
+        def remove_from_selection(self, key: str) -> None: ...
+        def announce_selection_to(self, say: Any) -> None: ...
+
+    items = ItemsAnswers(ChurningItems(), lambda fn: fn(), lambda: True)
+    platform = ComProviderPlatform(_FakeSubclasses(), Trouble().note)
+    platform.host(0x2222, _a_plain_blueprint(items=items))
+    container = _BY_HWND[0x2222]
+
+    # Mint 2 * _SWEEP_THRESHOLD distinct rows; only the last 20 remain live
+    total = _SWEEP_THRESHOLD * 2
+    dead_keys = {f"row-{i}" for i in range(total - 20)}
+    live_keys.update(f"row-{i}" for i in range(total - 20, total))
+
+    dead_addresses: set[int] = set()
+    for i in range(total):
+        key = f"row-{i}"
+        row = _the_row(container, key)
+        assert row is not None
+        if key in dead_keys:
+            dead_addresses.add(ctypes.addressof(row.shells["simple"]))
+
+    # Then the sweep disconnected and removed dead rows, kept live ones, and
+    # never held _REGISTRY_LOCK across still_there() or UiaDisconnectProvider()
+    assert saw_lock_in_still_there is False
+    assert core.saw_lock_held is False
+    assert set(container.rows) == live_keys
+    assert dead_addresses.issubset(set(core.disconnected))
+    assert not (dead_addresses & set(_ROW_BY_ADDRESS))
+
+    # And re-minting a previously swept key never reuses an old row number
+    live_keys.add("row-0")
+    reborn = _the_row(container, "row-0")
+    assert reborn is not None
+    assert reborn.number == total + 1
+
+
+def test_unhosting_prevents_subsequent_row_minting(slots: Any) -> None:
+    # Given a container that has been unhosted
+    fake_com, _ = _a_fake_com_layer()
+    _uiacore._COM_LAYER = fake_com
+    platform = ComProviderPlatform(_FakeSubclasses(), Trouble().note)
+    platform.host(0x3333, _a_plain_blueprint())
+    container = _BY_HWND[0x3333]
+    platform.unhost(0x3333)
+
+    # When a late walk tries to mint a row on the unhosted container
+    late = _the_row(container, "late")
+
+    # Then nothing is minted or inserted into the registry
+    assert late is None
+    assert container.rows == {}

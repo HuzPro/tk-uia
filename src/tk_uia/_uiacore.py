@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import struct
+import threading
 from typing import TYPE_CHECKING, Any
 
 from tk_uia._subclass import WindowSubclasses
@@ -111,6 +112,8 @@ _THE_SHELL_A_ROW_OFFERS_FOR_EACH_PATTERN_ID: Mapping[int, str] = {
     _UIA_ScrollItemPatternId: "scroll",
 }
 
+_SWEEP_THRESHOLD = 128
+
 
 class _VariantPayload(ctypes.Union):
     """VARIANT's payload union: 8 bytes on 32-bit, 16 on 64-bit, 8-byte aligned."""
@@ -177,6 +180,9 @@ class _Hosted:
         self.refcount = 0
         self.shells: dict[str, _Shell] = {}
         self.rows: dict[str, _HostedRow] = {}
+        self.next_row_number = 1
+        self.rows_minted = 0
+        self.unhosted = False
         # The selection as last announced, so only real changes raise events.
         self.selection_now: tuple[str, ...] = ()
 
@@ -207,6 +213,7 @@ class _HostedRow:
         return self.container.blueprint.items
 
 
+_REGISTRY_LOCK = threading.Lock()
 _BY_ADDRESS: dict[int, _Hosted] = {}
 _BY_HWND: dict[int, _Hosted] = {}
 _ROW_BY_ADDRESS: dict[int, _HostedRow] = {}
@@ -223,16 +230,32 @@ class ComProviderPlatform:
 
     def host(self, hwnd: int, blueprint: Blueprint) -> None:
         com = _the_com_layer()
+        with _REGISTRY_LOCK:
+            already_hosted = hwnd in _BY_HWND
+        if already_hosted:
+            self._let_go(hwnd)
         hosted = _Hosted(hwnd, blueprint, self._note)
         for kind, vtable in com.vtables.items():
-            shell = _Shell(ctypes.cast(ctypes.pointer(vtable), ctypes.c_void_p))
-            hosted.shells[kind] = shell
-            _BY_ADDRESS[ctypes.addressof(shell)] = hosted
-        _BY_HWND[hwnd] = hosted
+            hosted.shells[kind] = _Shell(
+                ctypes.cast(ctypes.pointer(vtable), ctypes.c_void_p)
+            )
         # The lifetime pin: UIA refcounts transiently on every walk, and the
         # shells must outlive every zero crossing until the widget goes.
-        hosted.refcount += 1
-        self._subclasses.put_in_the_path_of(hwnd, self._answer, self._handle_gone)
+        hosted.refcount = 1
+        with _REGISTRY_LOCK:
+            for shell in hosted.shells.values():
+                _BY_ADDRESS[ctypes.addressof(shell)] = hosted
+            _BY_HWND[hwnd] = hosted
+        try:
+            self._subclasses.put_in_the_path_of(hwnd, self._answer, self._handle_gone)
+        except Exception:
+            with _REGISTRY_LOCK:
+                if _BY_HWND.get(hwnd) is hosted:
+                    _BY_HWND.pop(hwnd, None)
+                hosted.unhosted = True
+                for shell in hosted.shells.values():
+                    _BY_ADDRESS.pop(ctypes.addressof(shell), None)
+            raise
 
     def unhost(self, hwnd: int) -> None:
         self._let_go(hwnd)
@@ -247,9 +270,11 @@ class ComProviderPlatform:
             return
         # Resolved at raise time: a widget unhosted since the change was posted
         # has nothing to announce and nobody to announce it as.
-        hosted = _BY_HWND.get(hwnd)
-        if hosted is None:
-            return
+        with _REGISTRY_LOCK:
+            hosted = _BY_HWND.get(hwnd)
+            if hosted is None:
+                return
+            simple_address = ctypes.addressof(hosted.shells["simple"])
         com = _the_com_layer()
         if not com.core.UiaClientsAreListening():
             return
@@ -263,17 +288,18 @@ class ComProviderPlatform:
             new.hold_number(now)
         try:
             com.core.UiaRaiseAutomationPropertyChangedEvent(
-                ctypes.addressof(hosted.shells["simple"]), uia_property, old, new
+                simple_address, uia_property, old, new
             )
         finally:
             _oleaut32().VariantClear(ctypes.byref(new))
 
     def announce_selection(self, hwnd: int, now: tuple[str, ...]) -> None:
-        hosted = _BY_HWND.get(hwnd)
-        if hosted is None:
-            return
-        changes = the_selection_changes_between(hosted.selection_now, now)
-        hosted.selection_now = now
+        with _REGISTRY_LOCK:
+            hosted = _BY_HWND.get(hwnd)
+            if hosted is None:
+                return
+            changes = the_selection_changes_between(hosted.selection_now, now)
+            hosted.selection_now = now
         if not changes:
             return
         com = _the_com_layer()
@@ -281,6 +307,8 @@ class ComProviderPlatform:
             return
         for change, key in changes:
             row = _the_row(hosted, key)
+            if row is None:
+                return
             com.core.UiaRaiseAutomationEvent(
                 ctypes.addressof(row.shells["simple"]),
                 _THE_EVENT_FOR_EACH_SELECTION_CHANGE[change],
@@ -290,53 +318,103 @@ class ComProviderPlatform:
         asked_for = ctypes.c_long(lparam & 0xFFFFFFFF).value
         if asked_for != UiaRootObjectId:
             return None
-        hosted = _BY_HWND.get(hwnd)
-        if hosted is None:
-            return None
-        return _the_com_layer().core.UiaReturnRawElementProvider(
-            hwnd, wparam, lparam, ctypes.addressof(hosted.shells["simple"])
+        with _REGISTRY_LOCK:
+            hosted = _BY_HWND.get(hwnd)
+            if hosted is None:
+                return None
+            simple_address = ctypes.addressof(hosted.shells["simple"])
+        return int(
+            _the_com_layer().core.UiaReturnRawElementProvider(
+                hwnd, wparam, lparam, simple_address
+            )
         )
 
     def _handle_gone(self, hwnd: int) -> None:
         self._let_go(hwnd)
 
     def _let_go(self, hwnd: int) -> None:
-        hosted = _BY_HWND.pop(hwnd, None)
-        if hosted is None:
-            return
+        with _REGISTRY_LOCK:
+            hosted = _BY_HWND.pop(hwnd, None)
+            if hosted is None:
+                return
+            hosted.unhosted = True
+            rows = list(hosted.rows.values())
+            hosted.rows.clear()
         core = _the_com_layer().core
         core.UiaReturnRawElementProvider(hwnd, 0, 0, None)
-        for row in hosted.rows.values():
+        for row in rows:
             core.UiaDisconnectProvider(ctypes.addressof(row.shells["simple"]))
-            for shell in row.shells.values():
-                _ROW_BY_ADDRESS.pop(ctypes.addressof(shell), None)
-        hosted.rows.clear()
         core.UiaDisconnectProvider(ctypes.addressof(hosted.shells["simple"]))
-        hosted.refcount -= 1
-        for shell in hosted.shells.values():
-            _BY_ADDRESS.pop(ctypes.addressof(shell), None)
+        with _REGISTRY_LOCK:
+            hosted.refcount = max(hosted.refcount - 1, 0)
+            for row in rows:
+                for shell in row.shells.values():
+                    _ROW_BY_ADDRESS.pop(ctypes.addressof(shell), None)
+            for shell in hosted.shells.values():
+                _BY_ADDRESS.pop(ctypes.addressof(shell), None)
 
 
 def _hosted_for(this: int) -> _Hosted:
-    return _BY_ADDRESS[int(this)]
+    with _REGISTRY_LOCK:
+        return _BY_ADDRESS[int(this)]
 
 
 def _row_for(this: int) -> _HostedRow:
-    return _ROW_BY_ADDRESS[int(this)]
+    with _REGISTRY_LOCK:
+        return _ROW_BY_ADDRESS[int(this)]
 
 
-def _the_row(container: _Hosted, key: str) -> _HostedRow:
-    row = container.rows.get(key)
-    if row is None:
-        # Rows are never removed until the container goes, so the count is a
-        # number no other key has worn.
-        row = _HostedRow(container, key, number=len(container.rows) + 1)
-        for kind, vtable in _the_com_layer().row_vtables.items():
-            shell = _Shell(ctypes.cast(ctypes.pointer(vtable), ctypes.c_void_p))
-            row.shells[kind] = shell
-            _ROW_BY_ADDRESS[ctypes.addressof(shell)] = row
-        container.rows[key] = row
+def _add_ref(target: _Hosted | _HostedRow) -> int:
+    with _REGISTRY_LOCK:
+        target.refcount += 1
+        return target.refcount
+
+
+def _the_row(container: _Hosted, key: str) -> _HostedRow | None:
+    com = _the_com_layer()
+    should_sweep = False
+    with _REGISTRY_LOCK:
+        if container.unhosted:
+            return None
+        row = container.rows.get(key)
+        if row is None:
+            number = container.next_row_number
+            container.next_row_number += 1
+            row = _HostedRow(container, key, number=number)
+            for kind, vtable in com.row_vtables.items():
+                shell = _Shell(ctypes.cast(ctypes.pointer(vtable), ctypes.c_void_p))
+                row.shells[kind] = shell
+                _ROW_BY_ADDRESS[ctypes.addressof(shell)] = row
+            container.rows[key] = row
+            container.rows_minted += 1
+            should_sweep = (
+                container.rows_minted % _SWEEP_THRESHOLD == 0
+                and len(container.rows) > _SWEEP_THRESHOLD
+            )
+    if should_sweep:
+        _sweep_dead_rows(container, com.core)
     return row
+
+
+def _sweep_dead_rows(container: _Hosted, core: Any) -> None:
+    items = container.blueprint.items
+    if items is None:
+        return
+    with _REGISTRY_LOCK:
+        if container.unhosted:
+            return
+        snapshot = list(container.rows.items())
+    dead = [(key, row) for key, row in snapshot if not items.still_there(key)]
+    if not dead:
+        return
+    for _, row in dead:
+        core.UiaDisconnectProvider(ctypes.addressof(row.shells["simple"]))
+    with _REGISTRY_LOCK:
+        for key, row in dead:
+            if container.rows.get(key) is row:
+                del container.rows[key]
+                for shell in row.shells.values():
+                    _ROW_BY_ADDRESS.pop(ctypes.addressof(shell), None)
 
 
 def _the_value_said_for(hosted: _Hosted) -> str | None:
@@ -388,8 +466,10 @@ def _write_rectangle(
 
 def _hand_out_a_row(container: _Hosted, key: str, out: int) -> None:
     row = _the_row(container, key)
+    if row is None:
+        return
+    _add_ref(row)
     _write_pointer(out, ctypes.addressof(row.shells["fragment"]))
-    row.refcount += 1
 
 
 def _hand_out_another_row(row: _HostedRow, key: str | None, out: int) -> None:
@@ -596,24 +676,26 @@ class _ComLayer:
             _write_pointer(out, None)
             return _E_NOINTERFACE
         _write_pointer(out, ctypes.addressof(hosted.shells[kind]))
-        hosted.refcount += 1
+        _add_ref(hosted)
         return _S_OK
 
     def _add_reference(self, this: int) -> int:
-        hosted = _BY_ADDRESS.get(int(this))
-        if hosted is None:
-            return 0
-        hosted.refcount += 1
-        return hosted.refcount
+        with _REGISTRY_LOCK:
+            hosted = _BY_ADDRESS.get(int(this))
+            if hosted is None:
+                return 0
+            hosted.refcount += 1
+            return hosted.refcount
 
     def _release(self, this: int) -> int:
-        hosted = _BY_ADDRESS.get(int(this))
-        if hosted is None:
-            return 0
-        # Never freed at zero: the registry owns the memory for the widget's
-        # lifetime, so a transient walk can never leave a husk behind.
-        hosted.refcount = max(hosted.refcount - 1, 0)
-        return hosted.refcount
+        with _REGISTRY_LOCK:
+            hosted = _BY_ADDRESS.get(int(this))
+            if hosted is None:
+                return 0
+            # Never freed at zero: the registry owns the memory for the widget's
+            # lifetime, so a transient walk can never leave a husk behind.
+            hosted.refcount = max(hosted.refcount - 1, 0)
+            return hosted.refcount
 
     def _provider_options(self, this: int, out: int) -> int:
         return _write_int(out, _ProviderOptions_ServerSideProvider)
@@ -630,7 +712,7 @@ class _ComLayer:
         if answers is None:
             if asked is Pattern.VALUE and _the_value_said_for(hosted) is not None:
                 _write_pointer(out, ctypes.addressof(hosted.shells["value"]))
-                hosted.refcount += 1
+                _add_ref(hosted)
             return _S_OK
         # A button with nothing to run does not advertise a press.
         if isinstance(answers, InvokeAnswers) and not answers.offered():
@@ -638,7 +720,7 @@ class _ComLayer:
         _write_pointer(
             out, ctypes.addressof(hosted.shells[_THE_SHELL_FOR_EACH_PATTERN[asked]])
         )
-        hosted.refcount += 1
+        _add_ref(hosted)
         return _S_OK
 
     def _property_value(self, this: int, property_id: int, out: int) -> int:
@@ -820,7 +902,7 @@ class _ComLayer:
             return _E_POINTER
         hosted = _hosted_for(this)
         _write_pointer(out, ctypes.addressof(hosted.shells["fragment_root"]))
-        hosted.refcount += 1
+        _add_ref(hosted)
         return _S_OK
 
     def _element_from_point(self, this: int, x: float, y: float, out: int) -> int:
@@ -840,23 +922,25 @@ class _ComLayer:
             _write_pointer(out, None)
             return _E_NOINTERFACE
         _write_pointer(out, ctypes.addressof(row.shells[kind]))
-        row.refcount += 1
+        _add_ref(row)
         return _S_OK
 
     def _row_add_reference(self, this: int) -> int:
-        row = _ROW_BY_ADDRESS.get(int(this))
-        if row is None:
-            return 0
-        row.refcount += 1
-        return row.refcount
+        with _REGISTRY_LOCK:
+            row = _ROW_BY_ADDRESS.get(int(this))
+            if row is None:
+                return 0
+            row.refcount += 1
+            return row.refcount
 
     def _row_release(self, this: int) -> int:
-        row = _ROW_BY_ADDRESS.get(int(this))
-        if row is None:
-            return 0
-        # Never freed at zero, exactly as the container is not.
-        row.refcount = max(row.refcount - 1, 0)
-        return row.refcount
+        with _REGISTRY_LOCK:
+            row = _ROW_BY_ADDRESS.get(int(this))
+            if row is None:
+                return 0
+            # Never freed at zero, exactly as the container is not.
+            row.refcount = max(row.refcount - 1, 0)
+            return row.refcount
 
     def _row_pattern_provider(self, this: int, pattern_id: int, out: int) -> int:
         if not out:
@@ -871,7 +955,7 @@ class _ComLayer:
                 offered = "expand"
         if offered is not None:
             _write_pointer(out, ctypes.addressof(row.shells[offered]))
-            row.refcount += 1
+            _add_ref(row)
         return _S_OK
 
     def _row_property_value(self, this: int, property_id: int, out: int) -> int:
@@ -912,7 +996,7 @@ class _ComLayer:
             holder = items.parent(row.key)
             if holder is None:
                 _write_pointer(out, ctypes.addressof(row.container.shells["fragment"]))
-                row.container.refcount += 1
+                _add_ref(row.container)
             else:
                 _hand_out_a_row(row.container, holder, out)
         elif direction == _NavigateDirection_NextSibling:
@@ -947,7 +1031,7 @@ class _ComLayer:
             return _E_POINTER
         row = _row_for(this)
         _write_pointer(out, ctypes.addressof(row.container.shells["fragment_root"]))
-        row.container.refcount += 1
+        _add_ref(row.container)
         return _S_OK
 
     def _row_select(self, this: int) -> int:
@@ -995,7 +1079,7 @@ class _ComLayer:
             return _E_POINTER
         row = _row_for(this)
         _write_pointer(out, ctypes.addressof(row.container.shells["simple"]))
-        row.container.refcount += 1
+        _add_ref(row.container)
         return _S_OK
 
     def _row_scroll_into_view(self, this: int) -> int:
@@ -1066,12 +1150,13 @@ class _ComLayer:
 def _note_for_this(this: object) -> Callable[[str], None] | None:
     if not isinstance(this, int):
         return None
-    hosted = _BY_ADDRESS.get(this)
-    if hosted is not None:
-        return hosted.note
-    row = _ROW_BY_ADDRESS.get(this)
-    if row is not None:
-        return row.container.note
+    with _REGISTRY_LOCK:
+        hosted = _BY_ADDRESS.get(this)
+        if hosted is not None:
+            return hosted.note
+        row = _ROW_BY_ADDRESS.get(this)
+        if row is not None:
+            return row.container.note
     return None
 
 
