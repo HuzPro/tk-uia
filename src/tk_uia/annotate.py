@@ -62,8 +62,6 @@ def is_a_window(widget: TkWidget) -> bool:
     return widget.winfo_class() != "Menu" and widget.winfo_toplevel() is widget
 
 
-_NEVER_SAID = object()
-
 # Win32's answer for "this control has no id"; anything else was put there by
 # somebody who is using it.
 _NO_CONTROL_ID = 0
@@ -362,6 +360,12 @@ class Ledger:
     def record(self, hwnd: int, prop: PropId, value: str | int, source: Wrote) -> None:
         self._said.setdefault(hwnd, {})[prop] = Written(value, source)
 
+    def demote_kept_in_step(self, hwnd: int, prop: PropId) -> None:
+        """Return a followed property to inferred, leaving a chosen word untouched."""
+        written = self._said.get(hwnd, {}).get(prop)
+        if written is not None and written.source is Wrote.KEPT_IN_STEP:
+            self._said[hwnd][prop] = Written(written.value, Wrote.INFERRED)
+
     def record_automation_id(self, hwnd: int, automation_id: int) -> None:
         self._automation_ids[hwnd] = automation_id
 
@@ -502,6 +506,12 @@ class Annotator:
         # and the widget would read as whichever was written last.
         self._let_go_of_the_variable_the_widget_declared(path)
         if declared == _NO_VARIABLE_AT_ALL:
+            if following is not None:
+                self.ledger.demote_kept_in_step(self._handle_of(widget), following.prop)
+                if following.prop is PropId.NAME:
+                    name = words_the_widget_shows(widget)
+                    if name:
+                        self._infer(widget, PropId.NAME, name)
             return
         variable = self._variable_called(widget, declared)
         if variable is None:
@@ -517,6 +527,8 @@ class Annotator:
 
     def set_name(self, widget: TkWidget, name: str) -> None:
         _every_call_here_takes_a_widget(widget, _THE_WIDGET_PARAMETER)
+        self._owner.refuse_any_other_caller()
+        self._refuse_a_window_that_already_names_itself(widget)
         self._the_application_has_the_last_word_on(widget, PropId.NAME)
         self._write(widget, PropId.NAME, name)
 
@@ -525,6 +537,7 @@ class Annotator:
         _every_call_here_takes_a_widget(label, _THE_LABEL_PARAMETER)
         _every_call_here_takes_a_widget(widget, _THE_WIDGET_PARAMETER)
         self._owner.refuse_any_other_caller()
+        self._refuse_a_window_that_already_names_itself(widget)
         self._refuse_a_caption_that_holds_its_own_contents(label, widget)
         variable = self._whatever_variable_the_label_declares(label)
         if variable is not None:
@@ -556,6 +569,8 @@ class Annotator:
 
     def set_value(self, widget: TkWidget, value: str) -> None:
         _every_call_here_takes_a_widget(widget, _THE_WIDGET_PARAMETER)
+        self._owner.refuse_any_other_caller()
+        self._refuse_a_window_that_already_names_itself(widget)
         self._the_application_has_the_last_word_on(widget, PropId.VALUE)
         self._write(widget, PropId.VALUE, value)
 
@@ -577,11 +592,15 @@ class Annotator:
 
     def bind_text_variable(self, widget: TkWidget, variable: TkVariable) -> None:
         _every_call_here_takes_a_widget(widget, _THE_WIDGET_PARAMETER)
+        self._owner.refuse_any_other_caller()
+        self._refuse_a_window_that_already_names_itself(widget)
         self._the_application_has_the_last_word_on(widget, PropId.NAME)
         self._keep_in_step_with(widget, variable, PropId.NAME)
 
     def bind_value_variable(self, widget: TkWidget, variable: TkVariable) -> None:
         _every_call_here_takes_a_widget(widget, _THE_WIDGET_PARAMETER)
+        self._owner.refuse_any_other_caller()
+        self._refuse_a_window_that_already_names_itself(widget)
         self._the_application_has_the_last_word_on(widget, PropId.VALUE)
         self._keep_in_step_with(widget, variable, PropId.VALUE)
 
@@ -591,6 +610,7 @@ class Annotator:
         # frames below anything the application wrote.
         _an_automation_id_is_a_number(automation_id)
         self._owner.refuse_any_other_caller()
+        self._refuse_a_window_that_already_names_itself(widget)
         hwnd = self._handle_of(widget)
         in_use = self._store.control_id(hwnd)
         if in_use == automation_id:
@@ -647,8 +667,9 @@ class Annotator:
     def _keep_in_step_with(
         self, widget: TkWidget, variable: TkVariable, prop: PropId
     ) -> _WhatAVariableIsBoundTo:
-        # Said once here as well as on every write from now on: a trace fires
-        # on the *next* change and never for the one already made.
+        # Said once here before tracing: a trace fires on the *next* change and
+        # never for the one already made, and refusing first leaves no trace behind.
+        self._announce(widget, variable, prop)
         callback_name = variable.trace_add(
             _A_WRITE,
             lambda *_: self._announce_unless_the_widget_has_gone(
@@ -657,7 +678,6 @@ class Annotator:
         )
         bound = _WhatAVariableIsBoundTo(variable, callback_name, prop)
         self._bindings.setdefault(str(widget), []).append(bound)
-        self._announce(widget, variable, prop)
         return bound
 
     def _announce_unless_the_widget_has_gone(
@@ -1015,7 +1035,7 @@ def _whichever_role_that_number_would_have_been(role: object) -> str:
 
 
 def _an_automation_id_is_a_number(automation_id: object) -> None:
-    if isinstance(automation_id, int):
+    if isinstance(automation_id, int) and not isinstance(automation_id, bool):
         return
     raise TypeError(
         f"automation_id must be an int, and this is a "

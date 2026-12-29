@@ -710,6 +710,7 @@ _ROLES_WHOSE_CONTENTS_ARE_A_WIDGET_OF_THEIR_OWN = frozenset({Role.LIST, Role.OUT
 _THE_GAP_EACH_PATTERN_CURES: Mapping[Pattern, Gap] = {
     Pattern.INVOKE: Gap.CANNOT_BE_PRESSED,
     Pattern.VALUE: Gap.NO_VALUE,
+    Pattern.RANGE_VALUE: Gap.NO_VALUE,
 }
 
 

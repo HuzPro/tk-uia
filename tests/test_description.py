@@ -1348,3 +1348,47 @@ def test_the_cannot_be_pressed_reason_tells_a_hand_role_apart_from_a_wired_class
         "the reason claims an InvokePattern a client measurably cannot obtain "
         "on a provided widget"
     )
+
+
+def test_a_provided_progressbar_with_range_value_is_not_reported_missing_a_value() -> (
+    None
+):
+    # Given a progressbar answering UIA itself through RangeValue
+    class AProgressRange:
+        write = None
+
+        def now(self) -> float:
+            return 40.0
+
+        def low(self) -> float:
+            return 0.0
+
+        def high(self) -> float:
+            return 100.0
+
+        def step(self) -> float | None:
+            return None
+
+        def is_read_only(self) -> bool:
+            return True
+
+    def wiring(widget):
+        return a_wiring_with(
+            widget,
+            range_value=(
+                AProgressRange() if widget.winfo_class() == "TProgressbar" else None
+            ),
+        )
+
+    bar = FakeWidget("TProgressbar", _A_PROGRESSBAR_HANDLE)
+    root = FakeRoot(FakeInterpreter("8.6.15", "win32", native=False), children=[bar])
+    installation, _ = _an_installation_with_providers(root, wiring)
+
+    # When the application asks what it has told Windows
+    description = describe(root, installation)
+    said = _what_the_description_says_about(description, str(bar))
+
+    # Then RangeValue cures NO_VALUE on a provided progressbar
+    assert Gap.NO_VALUE not in said.gaps, (
+        f"a provided progressbar carrying RangeValue still reported {said.gaps}"
+    )
