@@ -239,6 +239,8 @@ def _checked(result: int, what: str) -> None:
 
 
 def _set_hwnd_prop() -> Any:
+    if sys.platform != "win32":
+        raise RuntimeError("MSAA annotations require Windows")
     return ctypes.WINFUNCTYPE(
         _HOWEVER_COM_ANSWERED,
         ctypes.c_void_p,
@@ -251,6 +253,8 @@ def _set_hwnd_prop() -> Any:
 
 
 def _set_hwnd_prop_str() -> Any:
+    if sys.platform != "win32":
+        raise RuntimeError("MSAA annotations require Windows")
     return ctypes.WINFUNCTYPE(
         _HOWEVER_COM_ANSWERED,
         ctypes.c_void_p,
@@ -263,6 +267,8 @@ def _set_hwnd_prop_str() -> Any:
 
 
 def _clear_hwnd_props() -> Any:
+    if sys.platform != "win32":
+        raise RuntimeError("MSAA annotations require Windows")
     return ctypes.WINFUNCTYPE(
         _HOWEVER_COM_ANSWERED,
         ctypes.c_void_p,
@@ -283,6 +289,8 @@ _SET_WINDOW_LONG: Any = None
 def _ole32() -> Any:
     global _OLE32
     if _OLE32 is None:
+        if sys.platform != "win32":
+            raise RuntimeError("MSAA annotations require Windows")
         ole32 = ctypes.WinDLL("ole32")
         ole32.CoInitializeEx.restype = _HOWEVER_COM_ANSWERED
         ole32.CoInitializeEx.argtypes = (ctypes.c_void_p, ctypes.c_ulong)
@@ -313,6 +321,8 @@ def _user32() -> Any:
     # off Windows, and a private instance avoids mutating `ctypes.windll`.
     global _USER32, _GET_WINDOW_LONG, _SET_WINDOW_LONG
     if _USER32 is None:
+        if sys.platform != "win32":
+            raise RuntimeError("MSAA annotations require Windows")
         user32 = ctypes.WinDLL("user32")
         user32.SystemParametersInfoW.restype = ctypes.c_int
         user32.SystemParametersInfoW.argtypes = (

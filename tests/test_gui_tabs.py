@@ -39,10 +39,15 @@ def tabs_a_client_can_see(window: Any) -> list[str]:
 
 
 def until(what: Callable[[], bool]) -> bool:
+    import comtypes
+
     ran_out_at = time.monotonic() + _LONG_ENOUGH_FOR_THE_APP_TO_ACT_SECONDS
     while time.monotonic() < ran_out_at:
-        if what():
-            return True
+        try:
+            if what():
+                return True
+        except (comtypes.COMError, LookupError):
+            pass
         time.sleep(_HOW_OFTEN_TO_LOOK)
     return False
 

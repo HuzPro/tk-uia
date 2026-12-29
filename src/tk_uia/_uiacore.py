@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import struct
+import sys
 import threading
 from typing import TYPE_CHECKING, Any
 
@@ -650,6 +651,8 @@ class _ComLayer:
         }
 
     def _slot(self, restype: Any, *argtypes: Any) -> Any:
+        if sys.platform != "win32":
+            raise RuntimeError("UIA providers require Windows")
         kind = ctypes.WINFUNCTYPE(restype, *argtypes)
         self.kept_alive.append(kind)
         answers_an_hresult = restype is _HRESULT
@@ -1187,6 +1190,8 @@ def _a_vtable(slots: tuple[Any, ...]) -> Any:
 
 
 def _guid_bytes(text: str) -> bytes:
+    if sys.platform != "win32":
+        raise RuntimeError("UIA providers require Windows")
     buffer = (ctypes.c_ubyte * 16)()
     if ctypes.WinDLL("ole32.dll").CLSIDFromString(text, ctypes.byref(buffer)):
         raise ValueError(f"not a GUID: {text}")
@@ -1194,6 +1199,8 @@ def _guid_bytes(text: str) -> bytes:
 
 
 def _load_uiautomationcore() -> Any:
+    if sys.platform != "win32":
+        raise RuntimeError("UIA providers require Windows")
     from ctypes import wintypes
 
     core = ctypes.WinDLL("UIAutomationCore.dll")
@@ -1224,6 +1231,8 @@ def _load_uiautomationcore() -> Any:
 def _oleaut32() -> Any:
     global _OLEAUT32
     if _OLEAUT32 is None:
+        if sys.platform != "win32":
+            raise RuntimeError("UIA providers require Windows")
         oleaut32 = ctypes.WinDLL("oleaut32.dll")
         oleaut32.SysAllocString.restype = ctypes.c_void_p
         oleaut32.SysAllocString.argtypes = [ctypes.c_wchar_p]

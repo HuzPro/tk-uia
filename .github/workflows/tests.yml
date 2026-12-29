@@ -18,6 +18,7 @@ jobs:
       - run: ruff check src tests probes
       - run: ruff format --check src tests probes
       - run: mypy src/tk_uia
+      - run: mypy --platform win32 src/tk_uia
 
   # The `gui`-marked specs need synthetic input or the foreground, so they
   # are local-only. The unmarked window specs read a real Tk window through

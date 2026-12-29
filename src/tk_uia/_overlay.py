@@ -8,6 +8,7 @@ so the tab strip shows through.
 from __future__ import annotations
 
 import ctypes
+import sys
 from typing import Any
 
 # The generic control class every Windows install has. A class of this
@@ -44,9 +45,13 @@ class Win32Overlays:
             _NO_PARAMETER,
         )
         if not made:
+            if sys.platform == "win32":
+                err = ctypes.get_last_error()
+            else:
+                err = 0
             raise OSError(
                 f"could not make a window for a tab of {parent:#x}: "
-                f"CreateWindowExW failed with {ctypes.get_last_error()}"
+                f"CreateWindowExW failed with {err}"
             )
         return int(made)
 
@@ -67,6 +72,8 @@ def _user32() -> Any:
     # off Windows, and this module still has to import there.
     global _USER32
     if _USER32 is None:
+        if sys.platform != "win32":
+            raise RuntimeError("tab overlays require Windows")
         user32 = ctypes.WinDLL("user32", use_last_error=True)
         user32.CreateWindowExW.restype = ctypes.c_void_p
         user32.CreateWindowExW.argtypes = (

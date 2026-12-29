@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -42,6 +43,8 @@ class WindowSubclasses:
             hwnd, self._the_one_proc(), _OUR_SUBCLASS_ID, 0
         ):
             self._answering.pop(hwnd, None)
+            if sys.platform != "win32":
+                raise RuntimeError("window subclassing requires Windows")
             raise ctypes.WinError(ctypes.get_last_error())
 
     def step_out_of(self, hwnd: int) -> None:
@@ -76,6 +79,8 @@ class WindowSubclasses:
 def _a_subclass_proc_type() -> Any:
     global _PROC_TYPE
     if _PROC_TYPE is None:
+        if sys.platform != "win32":
+            raise RuntimeError("window subclassing requires Windows")
         from ctypes import wintypes
 
         _PROC_TYPE = ctypes.WINFUNCTYPE(
@@ -93,6 +98,8 @@ def _a_subclass_proc_type() -> Any:
 def _comctl32() -> Any:
     global _COMCTL32
     if _COMCTL32 is None:
+        if sys.platform != "win32":
+            raise RuntimeError("window subclassing requires Windows")
         from ctypes import wintypes
 
         # Full argtypes throughout: a handle passed through the c_int default
