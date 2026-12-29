@@ -61,18 +61,24 @@ def tcl_can_marshal_across_threads(interpreter: TkInterpreter) -> bool:
     Providers answer clients on whatever thread the request arrives on, which
     only a threaded Tcl carries back to the interpreter's own thread.
     """
-    try:
-        return str(interpreter.call("set", _WHERE_TCL_SAYS_IF_IT_IS_THREADED)) == "1"
-    except Exception:  # noqa: BLE001 - this module cannot import tkinter to name TclError
-        pass
-    try:
-        return str(interpreter.call("tcl::pkgconfig", "get", "threaded")) == "1"
-    except Exception:  # noqa: BLE001 - this module cannot import tkinter to name TclError
-        pass
+    for query in (
+        ("set", _WHERE_TCL_SAYS_IF_IT_IS_THREADED),
+        ("tcl::pkgconfig", "get", "threaded"),
+    ):
+        answer = _tcl_flag(interpreter, *query)
+        if answer is not None:
+            return answer
     try:
         return _version_of(interpreter) >= _TCL_ALWAYS_THREADED_FROM
     except Exception:  # noqa: BLE001 - this module cannot import tkinter to name TclError
         return False
+
+
+def _tcl_flag(interpreter: TkInterpreter, *args: str) -> bool | None:
+    try:
+        return str(interpreter.call(*args)) == "1"
+    except Exception:  # noqa: BLE001 - this module cannot import tkinter to name TclError
+        return None
 
 
 def strategy_for(interpreter: TkInterpreter) -> Strategy:
