@@ -123,7 +123,7 @@ def enable(root: tkinter.Misc, *, roles: Mapping[str, Role] | None = None) -> St
         notifier=_AnnouncesThroughTheProvider(root, platform, gone=_tcl_error()),
         tab_activation=ProvidedTabs(platform),
     )
-    _providers = providers
+    _providers = providers if _installed.strategy is Strategy.PROVIDED else None
     return _installed.strategy
 
 
@@ -352,8 +352,10 @@ def forget(widget: tkinter.Misc | str) -> None:
     once the widget object has gone.
     """
     _annotator().forget(widget)
+    path = str(widget)
+    _the_installation().tabs.forget(path)
     if _providers is not None:
-        _providers.detach(str(widget))
+        _providers.detach(path)
 
 
 def describe(root: tkinter.Misc) -> Description:

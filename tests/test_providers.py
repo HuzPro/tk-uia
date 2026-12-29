@@ -190,3 +190,14 @@ def test_forgetting_a_widget_clears_its_provider_bookkeeping() -> None:
     assert _A_BUTTON_HANDLE in platform.hosted, (
         "a rebuilt widget could not answer again after forget()"
     )
+
+
+def test_leave_to_the_proxy_refuses_something_that_is_not_a_widget() -> None:
+    # Given a provider layer
+    import pytest
+
+    providers = Providers(RecordingPlatform(), a_wiring_for(HeldPoster()))
+
+    # When a string path is passed instead of a widget
+    with pytest.raises(TypeError, match="widget"):
+        providers.leave_to_the_proxy(".!button")

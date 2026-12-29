@@ -20,6 +20,7 @@ from tk_uia.annotate import (
     OwningThread,
     PropId,
     TkWidget,
+    _every_call_here_takes_a_widget,
     a_widget_this_package_speaks_for,
     roles_in_force,
 )
@@ -603,6 +604,7 @@ class Providers:
         self.ledger.gone_from(path)
 
     def leave_to_the_proxy(self, widget: TkWidget) -> None:
+        _every_call_here_takes_a_widget(widget, "widget")
         self._owner.refuse_any_other_caller()
         path = str(widget)
         self.ledger.left_to_the_proxy(path)

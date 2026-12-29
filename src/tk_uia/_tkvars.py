@@ -15,22 +15,37 @@ if TYPE_CHECKING:
     import tkinter
 
 
+def _tcl_error() -> type[BaseException] | tuple[type[BaseException], ...]:
+    try:
+        from tkinter import TclError
+    except ImportError:
+        return ()
+    return TclError
+
+
 class _AVariableTheApplicationOwns:
     """One Tcl variable, read and traced by name and never taken over."""
 
-    def __init__(self, widget: tkinter.Misc, name: str) -> None:
+    def __init__(
+        self,
+        widget: tkinter.Misc,
+        name: str,
+        gone: type[BaseException] | tuple[type[BaseException], ...] | None = None,
+    ) -> None:
         self._interpreter = widget.tk
         # Against the window, not the widget: Tk deletes a widget's Tcl
         # commands with it, leaving any trace firing at a command that is gone.
         self._where_a_callback_becomes_a_command = widget.winfo_toplevel()
         self._name = name
+        self._gone = gone
+
+    def _error_type(self) -> type[BaseException] | tuple[type[BaseException], ...]:
+        return _tcl_error() if self._gone is None else self._gone
 
     def get(self) -> object:
-        from tkinter import TclError
-
         try:
             return self._interpreter.call("set", self._name)
-        except TclError:
+        except self._error_type():
             # Tcl refuses to read a variable that is not there, and to a client
             # "not there" and "empty" are the same answer.
             return ""
@@ -43,10 +58,17 @@ class _AVariableTheApplicationOwns:
     def trace_remove(self, mode: str, callback_name: str) -> None:
         # The trace comes off first and the command second. The other order
         # leaves a window in which a write reaches a command that has gone.
-        self._interpreter.call(
-            "trace", "remove", "variable", self._name, mode, callback_name
-        )
-        self._where_a_callback_becomes_a_command.deletecommand(callback_name)
+        gone = self._error_type()
+        try:
+            self._interpreter.call(
+                "trace", "remove", "variable", self._name, mode, callback_name
+            )
+        except gone:
+            pass
+        try:
+            self._where_a_callback_becomes_a_command.deletecommand(callback_name)
+        except gone:
+            pass
 
 
 def a_variable_the_application_owns(widget: tkinter.Misc, name: str) -> TkVariable:
