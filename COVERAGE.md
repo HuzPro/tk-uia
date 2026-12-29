@@ -20,7 +20,7 @@ reach reads **no query**.
 | widget | `winfo_class` | bare Tk | after `enable()` | + what the app says | patterns | `describe()` says | a test writes |
 |---|---|---|---|---|---|---|---|
 | `tk.Label` | `Label` | `ImageControl` - | `TextControl` 'a Label' | `TextControl` 'a Label' |  | - | `app.text("a Label")` |
-| `tk.Button` | `Button` | `ButtonControl` - | `ButtonControl` 'a Button' | `ButtonControl` 'a Button' |  | CANNOT_BE_PRESSED | `app.button("a Button")` |
+| `tk.Button` | `Button` | `ButtonControl` - | `ButtonControl` 'a Button' | `ButtonControl` 'a Button' | Invoke | - | `app.button("a Button")` |
 | `tk.Entry` | `Entry` | `PaneControl` - | `EditControl` - | `EditControl` 'Task title' | Value | - | `app.textbox("Task title")` |
 | `tk.Text` | `Text` | `PaneControl` - | `EditControl` - | `EditControl` 'Notes' | Value | - | `app.textbox("Notes")` |
 | `tk.Checkbutton` | `Checkbutton` | `ButtonControl` - | `CheckBoxControl` 'a Checkbutton' | `CheckBoxControl` 'a Checkbutton' | Toggle | - | `app.checkbox("a Checkbutton")` |
@@ -48,14 +48,14 @@ reach reads **no query**.
 | after `enable()` | 17 | 8 | - |
 | **+ what the app says** | **17** | **17** | **17** |
 
-*21 queries offered for this window by [pytest-uia](https://github.com/HuzPro/pytest-uia).*
+*25 queries offered for this window by [pytest-uia](https://github.com/HuzPro/pytest-uia).*
 
 ## ttk
 
 | widget | `winfo_class` | bare Tk | after `enable()` | + what the app says | patterns | `describe()` says | a test writes |
 |---|---|---|---|---|---|---|---|
 | `ttk.Label` | `TLabel` | `PaneControl` - | `TextControl` 'a Label' | `TextControl` 'a Label' |  | - | `app.text("a Label")` |
-| `ttk.Button` | `TButton` | `PaneControl` - | `ButtonControl` 'a Button' | `ButtonControl` 'a Button' |  | CANNOT_BE_PRESSED | `app.button("a Button")` |
+| `ttk.Button` | `TButton` | `PaneControl` - | `ButtonControl` 'a Button' | `ButtonControl` 'a Button' | Invoke | - | `app.button("a Button")` |
 | `ttk.Entry` | `TEntry` | `PaneControl` - | `EditControl` - | `EditControl` 'Task title' | Value | - | `app.textbox("Task title")` |
 | `ttk.Checkbutton` | `TCheckbutton` | `PaneControl` - | `CheckBoxControl` 'a Checkbutton' | `CheckBoxControl` 'a Checkbutton' | Toggle | - | `app.checkbox("a Checkbutton")` |
 | `ttk.Radiobutton` | `TRadiobutton` | `PaneControl` - | `RadioButtonControl` 'a Radiobutton' | `RadioButtonControl` 'a Radiobutton' | SelectionItem | - | `app.radio("a Radiobutton")` |
@@ -63,7 +63,7 @@ reach reads **no query**.
 | `ttk.Spinbox` | `TSpinbox` | `PaneControl` - | `SpinnerControl` - | `SpinnerControl` 'Quantity' | Value | - | `app.spinbox("Quantity")` |
 | `ttk.Scale` | `TScale` | `PaneControl` - | `SliderControl` - | `SliderControl` 'Volume' | RangeValue | - | `app.slider("Volume")` |
 | `ttk.Scrollbar` | `TScrollbar` | `PaneControl` - | `ScrollBarControl` - | `ScrollBarControl` 'Scroll the results' |  | - | `app.scrollbar("Scroll the results")` |
-| `ttk.Progressbar` | `TProgressbar` | `PaneControl` - | `ProgressBarControl` - | `ProgressBarControl` 'Upload progress' | RangeValue | NO_VALUE | `app.progressbar("Upload progress")` |
+| `ttk.Progressbar` | `TProgressbar` | `PaneControl` - | `ProgressBarControl` - | `ProgressBarControl` 'Upload progress' | RangeValue | - | `app.progressbar("Upload progress")` |
 | `ttk.Separator` | `TSeparator` | `PaneControl` - | `SeparatorControl` - | `SeparatorControl` 'Divider' |  | - | `app.separator("Divider")` |
 | `ttk.Sizegrip` | `TSizegrip` | `PaneControl` - | `ThumbControl` - | `ThumbControl` 'Resize this window' |  | - | `app.thumb("Resize this window")` |
 | `ttk.Frame` | `TFrame` | `PaneControl` - | `GroupControl` - | `GroupControl` 'Details' |  | - | `app.group("Details")` |
@@ -84,5 +84,5 @@ reach reads **no query**.
 | after `enable()` | 20 | 7 | - |
 | **+ what the app says** | **20** | **20** | **20** |
 
-*28 queries offered for this window by [pytest-uia](https://github.com/HuzPro/pytest-uia).*
+*30 queries offered for this window by [pytest-uia](https://github.com/HuzPro/pytest-uia).*
 

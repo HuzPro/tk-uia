@@ -80,7 +80,6 @@ def presses(kind: str, count: int) -> str:
 
 def main(title: str, commands: Path) -> None:
     root = tk.Tk()
-    root.title(title)
     root.geometry("420x820")
 
     tk.Label(root, text="Task list").pack(pady=6)
@@ -204,6 +203,8 @@ def main(title: str, commands: Path) -> None:
     tk_uia.set_acc_help(new_task, THE_HELP)
     tk_uia.set_acc_description(new_task, THE_DESCRIPTION)
     tk_uia.leave_to_the_proxy(proxy_button)
+    root.title(title)
+    root.update_idletasks()
 
     root.mainloop()
 

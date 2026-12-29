@@ -36,17 +36,18 @@ class Widgets:
 
 
 def main(title: str, commands: Path) -> None:
-    widgets = _a_window_with_a_notebook(title)
+    widgets = _a_window_with_a_notebook()
     # Painted first, so the tab strip has a geometry to scan.
     widgets.root.update_idletasks()
     _accessibility_switched_on(widgets.root)
     _watching_for_commands(widgets, commands)
+    widgets.root.title(title)
+    widgets.root.update_idletasks()
     widgets.root.mainloop()
 
 
-def _a_window_with_a_notebook(title: str) -> Widgets:
+def _a_window_with_a_notebook() -> Widgets:
     root = tk.Tk()
-    root.title(title)
     root.geometry("520x320")
     notebook = ttk.Notebook(root)
     notebook.pack(fill="both", expand=True, padx=10, pady=10)

@@ -110,7 +110,7 @@ def _settled_or_still_being_rebuilt(settled: Callable[[], bool]) -> bool:
 
     try:
         return settled()
-    except comtypes.COMError:
+    except (comtypes.COMError, LookupError):
         return False
 
 
@@ -226,20 +226,14 @@ def test_clearing_a_widgets_annotations_returns_it_to_looking_anonymous(
     annotated_app.ask_for(FORGET_THE_DISPOSABLE_WIDGETS)
 
     # Then each goes back to exactly what bare Tk offers for it
-    _eventually_stops_showing(
-        annotated_app.window,
-        (_TEXT, DISPOSABLE),
-        "the label kept its name after the application cleared it, so "
-        "ClearHwndProps did nothing",
-    )
-    after = _what_the_application_shows(annotated_app.window)
-
-    assert (_AN_IMAGE, "") in after, (
-        f"a cleared label should be back to Tk's own nameless ImageControl: {after}"
-    )
-    assert after.count((_A_PANE, "")) == _THE_CANVAS_AND_THE_CLEARED_ENTRY, (
-        f"the cleared entry should be an anonymous pane again, indistinguishable "
-        f"from the unknown_class_widget that was never annotated: {after}"
+    _eventually(
+        lambda: (
+            (_TEXT, DISPOSABLE)
+            not in (seen := _what_the_application_shows(annotated_app.window))
+            and (_AN_IMAGE, "") in seen
+            and seen.count((_A_PANE, "")) == _THE_CANVAS_AND_THE_CLEARED_ENTRY
+        ),
+        "cleared widgets did not return to Tk's own nameless ImageControl and anonymous pane",
     )
 
 
