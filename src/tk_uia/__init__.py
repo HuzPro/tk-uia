@@ -174,6 +174,7 @@ def _install_with(
     notebooks = Notebooks(
         TabHandles(store, Win32Overlays(), tab_activation),
         lambda widget: TkTabStrip(widget) if is_a_notebook(widget) else None,
+        gone=_tcl_error(),
     )
     return install(
         root,
