@@ -6,7 +6,7 @@ widget is mid-teardown, and its truth is proven by the gui specs.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, TypeVar, overload
 
 from tk_uia.annotate import words_the_widget_shows
 from tk_uia.provide import (
@@ -18,14 +18,14 @@ from tk_uia.provide import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tk_uia.annotate import TkWidget
-
+_T = TypeVar("_T")
 _NO_COMMAND = ""
+_NO_KEYS: tuple[str, ...] = ()
 
 
-def wiring_for(widget: TkWidget) -> WidgetWiring:
+def wiring_for(widget: Any) -> WidgetWiring:
     named = _THE_PATTERN_OF_EACH_CLASS.get(widget.winfo_class())
-    drives: dict[str, object] = {}
+    drives: dict[str, Any] = {}
     if named is not None:
         slot, drive = named
         drives[slot] = drive(widget)
@@ -33,13 +33,13 @@ def wiring_for(widget: TkWidget) -> WidgetWiring:
         words=_guarded(lambda: words_the_widget_shows(widget)),
         is_enabled=_guarded(lambda: _is_enabled(widget), nothing=True),
         post=widget.after_idle,
-        still_there=_guarded(widget.winfo_exists, nothing=False),
+        still_there=_guarded(lambda: bool(widget.winfo_exists()), nothing=False),
         **drives,
     )
 
 
 class _APress:
-    def __init__(self, widget: TkWidget) -> None:
+    def __init__(self, widget: Any) -> None:
         self.press = widget.invoke
         self.offered = _guarded(
             lambda: str(widget.cget("command")) != _NO_COMMAND, nothing=False
@@ -47,19 +47,19 @@ class _APress:
 
 
 class _AFlip:
-    def __init__(self, widget: TkWidget) -> None:
+    def __init__(self, widget: Any) -> None:
         self.flip = widget.invoke
         self.is_on = _guarded(lambda: _holds_its_on_value(widget), nothing=False)
 
 
 class _AChoice:
-    def __init__(self, widget: TkWidget) -> None:
+    def __init__(self, widget: Any) -> None:
         self.select = widget.invoke
         self.is_selected = _guarded(lambda: _holds_its_own_value(widget), nothing=False)
 
 
 class _TheTextOfAnEntry:
-    def __init__(self, widget: TkWidget) -> None:
+    def __init__(self, widget: Any) -> None:
         self._widget = widget
         self.read = _guarded(lambda: str(widget.get()), nothing="")
         self.is_read_only = _guarded(lambda: _cannot_be_typed_in(widget), nothing=True)
@@ -73,7 +73,7 @@ class _TheTextOfACombobox:
     """A combobox is select-only under `readonly`, not unchangeable: a user
     still picks from the dropdown, so UIA read-only counts `disabled` alone."""
 
-    def __init__(self, widget: TkWidget) -> None:
+    def __init__(self, widget: Any) -> None:
         self._widget = widget
         self.read = _guarded(lambda: str(widget.get()), nothing="")
         self.is_read_only = _guarded(lambda: _is_disabled(widget), nothing=True)
@@ -97,7 +97,7 @@ class _TheTextOfACombobox:
 
 
 class _TheTextOfAText:
-    def __init__(self, widget: TkWidget) -> None:
+    def __init__(self, widget: Any) -> None:
         self._widget = widget
         self.read = _guarded(lambda: str(widget.get("1.0", "end-1c")), nothing="")
         self.is_read_only = _guarded(
@@ -110,7 +110,7 @@ class _TheTextOfAText:
 
 
 class _TheNumberOfAScale:
-    def __init__(self, widget: TkWidget) -> None:
+    def __init__(self, widget: Any) -> None:
         self.write = widget.set
         self.now = _guarded(lambda: float(widget.get()), nothing=0.0)
         self.low = _guarded(lambda: min(_the_ends_of(widget)), nothing=0.0)
@@ -124,7 +124,7 @@ class _TheNumberOfAProgressbar:
 
     write = None
 
-    def __init__(self, widget: TkWidget) -> None:
+    def __init__(self, widget: Any) -> None:
         self.now = _guarded(lambda: float(str(widget.cget("value"))), nothing=0.0)
         self.high = _guarded(lambda: float(str(widget.cget("maximum"))), nothing=0.0)
 
@@ -145,7 +145,7 @@ class _TheRowsOfAListbox:
     stands in for would have.
     """
 
-    def __init__(self, widget: TkWidget) -> None:
+    def __init__(self, widget: Any) -> None:
         self._widget = widget
         self._how_many = _guarded(lambda: int(widget.size()), nothing=0)
 
@@ -217,7 +217,7 @@ class _TheRowsOfAListbox:
         widget = self._widget
         selected_now = _guarded(
             lambda: tuple(str(index) for index in widget.curselection()),
-            nothing=(),
+            nothing=_NO_KEYS,
         )
         widget.bind("<<ListboxSelect>>", lambda _event: say(selected_now()), add="+")
 
@@ -229,15 +229,18 @@ class _TheItemsOfATreeview:
     so a pattern select only has to select and focus.
     """
 
-    def __init__(self, widget: TkWidget) -> None:
+    def __init__(self, widget: Any) -> None:
         self._widget = widget
 
     def roots(self) -> tuple[str, ...]:
         return self.children("")
 
     def children(self, key: str) -> tuple[str, ...]:
-        held = _or_nothing(lambda: self._widget.get_children(key), nothing=())
-        return tuple(str(child) for child in held)
+        held = _or_nothing(
+            lambda: tuple(str(child) for child in self._widget.get_children(key)),
+            nothing=_NO_KEYS,
+        )
+        return held
 
     def parent(self, key: str) -> str | None:
         holder = _or_nothing(lambda: str(self._widget.parent(key)))
@@ -293,13 +296,13 @@ class _TheItemsOfATreeview:
     def announce_selection_to(self, say: Callable[[tuple[str, ...]], None]) -> None:
         widget = self._widget
         selected_now = _guarded(
-            lambda: tuple(str(key) for key in widget.selection()), nothing=()
+            lambda: tuple(str(key) for key in widget.selection()), nothing=_NO_KEYS
         )
         widget.bind("<<TreeviewSelect>>", lambda _event: say(selected_now()), add="+")
 
 
 def _painted_at(
-    widget: TkWidget, painted: tuple[int, int, int, int] | None
+    widget: Any, painted: tuple[int, int, int, int] | None
 ) -> tuple[int, int, int, int] | None:
     if painted is None:
         return None
@@ -307,7 +310,7 @@ def _painted_at(
     return (widget.winfo_rootx() + x, widget.winfo_rooty() + y, width, height)
 
 
-_THE_PATTERN_OF_EACH_CLASS: dict[str, tuple[str, Callable[[TkWidget], object]]] = {
+_THE_PATTERN_OF_EACH_CLASS: dict[str, tuple[str, Callable[[Any], object]]] = {
     "Button": ("invoke", _APress),
     "TButton": ("invoke", _APress),
     "Checkbutton": ("toggle", _AFlip),
@@ -334,24 +337,40 @@ def _tcl_error() -> type[BaseException]:
     return TclError
 
 
-def _guarded(read, nothing=None):
+@overload
+def _guarded(read: Callable[[], _T], nothing: _T) -> Callable[[], _T]: ...
+
+
+@overload
+def _guarded(read: Callable[[], _T], nothing: None = None) -> Callable[[], _T | None]: ...
+
+
+def _guarded(read: Callable[[], Any], nothing: Any = None) -> Callable[[], Any]:
     return answers_nothing_once_the_widget_is_gone(read, _tcl_error(), nothing)
 
 
-def _or_nothing(read, nothing=None):
+@overload
+def _or_nothing(read: Callable[[], _T], nothing: _T) -> _T: ...
+
+
+@overload
+def _or_nothing(read: Callable[[], _T], nothing: None = None) -> _T | None: ...
+
+
+def _or_nothing(read: Callable[[], Any], nothing: Any = None) -> Any:
     return answered_unless_the_widget_is_gone(read, _tcl_error(), nothing)
 
 
-def _ttk_state_of(widget: TkWidget) -> Callable[[list[str]], bool] | None:
+def _ttk_state_of(widget: Any) -> Callable[[list[str]], bool] | None:
     """How a ttk widget answers its state, which a classic Tk widget cannot."""
     return getattr(widget, "instate", None)
 
 
-def _is_enabled(widget: TkWidget) -> bool:
+def _is_enabled(widget: Any) -> bool:
     return not _is_disabled(widget)
 
 
-def _is_disabled(widget: TkWidget) -> bool:
+def _is_disabled(widget: Any) -> bool:
     instate = _ttk_state_of(widget)
     if instate is not None:
         return bool(instate(["disabled"]))
@@ -360,26 +379,26 @@ def _is_disabled(widget: TkWidget) -> bool:
     return str(widget.cget("state")) == "disabled"
 
 
-def _cannot_be_typed_in(widget: TkWidget) -> bool:
+def _cannot_be_typed_in(widget: Any) -> bool:
     instate = _ttk_state_of(widget)
     if instate is not None:
         return bool(instate(["disabled"])) or bool(instate(["readonly"]))
     return str(widget.cget("state")) in ("disabled", "readonly")
 
 
-def _selects_rather_than_types(widget: TkWidget) -> bool:
+def _selects_rather_than_types(widget: Any) -> bool:
     instate = _ttk_state_of(widget)
     return bool(instate(["readonly"])) if instate is not None else False
 
 
-def _the_values_it_offers(widget: TkWidget) -> tuple[str, ...]:
+def _the_values_it_offers(widget: Any) -> tuple[str, ...]:
     values = widget.cget("values")
     if isinstance(values, (list, tuple)):
         return tuple(str(value) for value in values)
     return tuple(str(value) for value in widget.tk.splitlist(values))
 
 
-def _holds(widget: TkWidget, wanted: str) -> bool | None:
+def _holds(widget: Any, wanted: str) -> bool | None:
     """Whether the widget's `-variable` holds whatever its `wanted` option says."""
     variable = str(widget.cget("variable"))
     if not variable:
@@ -392,7 +411,7 @@ def _holds(widget: TkWidget, wanted: str) -> bool | None:
         return False
 
 
-def _holds_its_on_value(widget: TkWidget) -> bool:
+def _holds_its_on_value(widget: Any) -> bool:
     held = _holds(widget, "onvalue")
     if held is not None:
         return held
@@ -400,18 +419,18 @@ def _holds_its_on_value(widget: TkWidget) -> bool:
     return bool(instate(["selected"])) if instate is not None else False
 
 
-def _holds_its_own_value(widget: TkWidget) -> bool:
+def _holds_its_own_value(widget: Any) -> bool:
     return bool(_holds(widget, "value"))
 
 
-def _the_ends_of(widget: TkWidget) -> tuple[float, float]:
+def _the_ends_of(widget: Any) -> tuple[float, float]:
     return (
         float(str(widget.cget("from"))),
         float(str(widget.cget("to"))),
     )
 
 
-def _the_resolution_of(widget: TkWidget) -> float | None:
+def _the_resolution_of(widget: Any) -> float | None:
     if "resolution" not in widget.keys():  # noqa: SIM118 - Tk options, not a dict
         return None
     return float(str(widget.cget("resolution")))

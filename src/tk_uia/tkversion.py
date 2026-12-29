@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from enum import Enum, auto
-from typing import Protocol
+from typing import Any, Protocol
 
 # The release TIP 733 landed in. From here on Tk answers WM_GETOBJECT itself and
 # the MSAA proxy this package annotates through is no longer in the picture.
@@ -46,7 +46,7 @@ _THE_STRATEGIES_THAT_WRITE = frozenset({Strategy.ANNOTATED, Strategy.PROVIDED})
 class TkInterpreter(Protocol):
     """The Tcl interpreter, as the gate uses it."""
 
-    def call(self, *args: object) -> object: ...
+    def call(self, cmd: Any, /, *args: Any) -> Any: ...
 
 
 _WHERE_TCL_SAYS_IF_IT_IS_THREADED = "tcl_platform(threaded)"

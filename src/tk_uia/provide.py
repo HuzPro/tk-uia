@@ -12,7 +12,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from tk_uia.annotate import (
     AnnotationRefused,
@@ -26,6 +26,9 @@ from tk_uia.annotate import (
 )
 from tk_uia.patterns import Pattern
 from tk_uia.roles import THE_ROLE_EACH_NUMBER_MEANS, Role
+
+if TYPE_CHECKING:
+    from tk_uia.tabs import TabWiring
 
 
 class ProviderRefused(AnnotationRefused):
@@ -163,7 +166,7 @@ class ItemsWiring(Protocol):
     def announce_selection_to(self, say: Callable[[tuple[str, ...]], None]) -> None: ...
 
 
-Poster = Callable[[Callable[[], None]], None]
+Poster = Callable[[Callable[[], None]], object]
 """How an action reaches the Tk thread without holding the callback that asked."""
 
 
@@ -348,7 +351,7 @@ def _the_patterns_a_client_can_obtain(blueprint: Blueprint) -> tuple[Pattern, ..
     return tuple(
         pattern
         for pattern, answers in blueprint.patterns.items()
-        if pattern is not Pattern.INVOKE or answers.offered()
+        if not isinstance(answers, InvokeAnswers) or answers.offered()
     )
 
 
@@ -536,6 +539,12 @@ class Trouble:
         return tuple(self._kept)
 
 
+class ChosenProperties(Protocol):
+    """Whatever properties the application chose, read by handle."""
+
+    def chosen(self, hwnd: int, prop: PropId) -> str | int | None: ...
+
+
 class Providers:
     """Decides which widgets answer UIA for themselves, and wires each one once."""
 
@@ -545,7 +554,7 @@ class Providers:
         wiring_for: WiringForClass,
         roles: Mapping[str, Role] | None = None,
         owner: OwningThread | None = None,
-        said: Ledger | None = None,
+        said: ChosenProperties | None = None,
     ) -> None:
         self._platform = platform
         self._wiring_for = wiring_for
@@ -649,7 +658,7 @@ class ProvidedTabs:
     def __init__(self, platform: ProviderPlatform) -> None:
         self._platform = platform
 
-    def attach(self, hwnd: int, wiring: object) -> None:
+    def attach(self, hwnd: int, wiring: TabWiring) -> None:
         select = a_press_that_returns_before_it_runs(
             wiring.post, wiring.select, wiring.still_there
         )

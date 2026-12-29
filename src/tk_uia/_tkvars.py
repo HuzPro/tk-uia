@@ -7,12 +7,9 @@ the Tcl variable it names, silently destroying the application's data.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import Any, Literal
 
 from tk_uia.annotate import TkVariable
-
-if TYPE_CHECKING:
-    import tkinter
 
 
 def _tcl_error() -> type[BaseException] | tuple[type[BaseException], ...]:
@@ -28,7 +25,7 @@ class _AVariableTheApplicationOwns:
 
     def __init__(
         self,
-        widget: tkinter.Misc,
+        widget: Any,
         name: str,
         gone: type[BaseException] | tuple[type[BaseException], ...] | None = None,
     ) -> None:
@@ -50,12 +47,14 @@ class _AVariableTheApplicationOwns:
             # "not there" and "empty" are the same answer.
             return ""
 
-    def trace_add(self, mode: str, callback: Callable[..., object]) -> str:
+    def trace_add(
+        self, mode: Literal["write"], callback: Callable[[str, str, str], object], /
+    ) -> str:
         command = self._where_a_callback_becomes_a_command.register(callback)
         self._interpreter.call("trace", "add", "variable", self._name, mode, command)
-        return command
+        return str(command)
 
-    def trace_remove(self, mode: str, callback_name: str) -> None:
+    def trace_remove(self, mode: Literal["write"], callback_name: str, /) -> None:
         # The trace comes off first and the command second. The other order
         # leaves a window in which a write reaches a command that has gone.
         gone = self._error_type()
@@ -71,6 +70,6 @@ class _AVariableTheApplicationOwns:
             pass
 
 
-def a_variable_the_application_owns(widget: tkinter.Misc, name: str) -> TkVariable:
+def a_variable_the_application_owns(widget: Any, name: str) -> TkVariable:
     """The variable this widget declared, reachable and still the application's."""
     return _AVariableTheApplicationOwns(widget, name)

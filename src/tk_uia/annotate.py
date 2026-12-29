@@ -11,7 +11,7 @@ import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Protocol
+from typing import Any, Final, Literal, Protocol
 
 from tk_uia.patterns import Pattern
 from tk_uia.roles import ROLE_FOR_TK_CLASS, THE_ROLE_EACH_NUMBER_MEANS, Role
@@ -23,9 +23,9 @@ _THE_TABS_CHANGED = "<<NotebookTabChanged>>"
 
 # Anything else replaces whatever Tk and the application already had bound to
 # the same event.
-_ALONGSIDE_WHAT_IS_ALREADY_BOUND = "+"
+_ALONGSIDE_WHAT_IS_ALREADY_BOUND: Final = "+"
 
-_A_WRITE = "write"
+_A_WRITE: Final = "write"
 
 # `-text` for almost everything; `-label` only for the classic `tk.Scale`,
 # which has no `-text` option. Nothing has both.
@@ -108,11 +108,11 @@ class TkWidget(Protocol):
 
     def winfo_class(self) -> str: ...
 
-    def winfo_ismapped(self) -> bool: ...
+    def winfo_ismapped(self) -> int: ...
 
     # `winfo exists` answers 0 for a path Tk no longer has, where every other
     # `winfo` subcommand raises.
-    def winfo_exists(self) -> bool: ...
+    def winfo_exists(self) -> int: ...
 
     def winfo_toplevel(self) -> TkWidget: ...
 
@@ -120,27 +120,27 @@ class TkWidget(Protocol):
 
     def winfo_manager(self) -> str: ...
 
-    def grid_info(self) -> Mapping[str, object]: ...
-
     def keys(self) -> Sequence[str]: ...
 
-    def cget(self, key: str) -> object: ...
+    def cget(self, key: str) -> Any: ...
 
 
 class TkApplication(TkWidget, Protocol):
     """A Tk root: a widget that also owns the interpreter and the bindings."""
 
-    tk: TkInterpreter
+    @property
+    def tk(self) -> TkInterpreter: ...
 
     def bind_all(
-        self, sequence: str, func: Callable[[TkEvent], object], add: str
-    ) -> None: ...
+        self, sequence: str, func: Callable[[TkEvent], object], add: Literal["+"]
+    ) -> object: ...
 
 
 class TkEvent(Protocol):
     """A Tk event, of which only the widget it happened to matters here."""
 
-    widget: TkWidget | str
+    @property
+    def widget(self) -> TkWidget | str: ...
 
 
 class TkVariable(Protocol):
@@ -150,9 +150,11 @@ class TkVariable(Protocol):
 
     # The name `trace_add` hands back is the only way to take the registration
     # off again.
-    def trace_add(self, mode: str, callback: Callable[..., object]) -> str: ...
+    def trace_add(
+        self, mode: Literal["write"], callback: Callable[[str, str, str], object], /
+    ) -> str: ...
 
-    def trace_remove(self, mode: str, callback_name: str) -> None: ...
+    def trace_remove(self, mode: Literal["write"], callback_name: str, /) -> None: ...
 
 
 class VariableCalled(Protocol):
@@ -162,12 +164,19 @@ class VariableCalled(Protocol):
     such variable: the widget is then left exactly as it was.
     """
 
-    def __call__(self, widget: object, name: str) -> TkVariable | None: ...
+    def __call__(self, widget: Any, name: str) -> TkVariable | None: ...
 
 
 def no_variables_to_follow(widget: object, name: str) -> TkVariable | None:
     """The null :class:`VariableCalled`, for an annotator wired to no Tcl."""
     return None
+
+
+class NamedTab(Protocol):
+    """A tab record, as `describe()` reads its text."""
+
+    @property
+    def text(self) -> str: ...
 
 
 class TabbedWidgets(Protocol):
@@ -177,7 +186,7 @@ class TabbedWidgets(Protocol):
 
     def forget(self, path: str) -> None: ...
 
-    def on(self, path: str) -> Sequence[object]: ...
+    def on(self, path: str) -> Sequence[NamedTab]: ...
 
 
 class NoTabs:
@@ -187,7 +196,7 @@ class NoTabs:
 
     def forget(self, path: str) -> None: ...
 
-    def on(self, path: str) -> Sequence[object]:
+    def on(self, path: str) -> Sequence[NamedTab]:
         return ()
 
 
@@ -227,7 +236,8 @@ class _NothingAnswersForItself:
 class ProvidedWidgets(Protocol):
     """Whatever is making widgets answer UIA for themselves, if anything is."""
 
-    ledger: AnswersForItself
+    @property
+    def ledger(self) -> AnswersForItself: ...
 
     def attach(self, widget: TkWidget) -> None: ...
 
@@ -421,10 +431,12 @@ class _TheCaptionAVariableHolds:
     def get(self) -> object:
         return a_caption_read_as_a_name(str(self.variable.get()))
 
-    def trace_add(self, mode: str, callback: Callable[..., object]) -> str:
+    def trace_add(
+        self, mode: Literal["write"], callback: Callable[[str, str, str], object], /
+    ) -> str:
         return self.variable.trace_add(mode, callback)
 
-    def trace_remove(self, mode: str, callback_name: str) -> None:
+    def trace_remove(self, mode: Literal["write"], callback_name: str, /) -> None:
         self.variable.trace_remove(mode, callback_name)
 
 

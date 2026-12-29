@@ -154,7 +154,7 @@ class TabWiring:
     text: Callable[[], str]
     select: Callable[[], None]
     is_selected: Callable[[], bool]
-    post: Callable[[Callable[[], None]], None]
+    post: Callable[[Callable[[], None]], object]
     still_there: Callable[[], bool]
 
 

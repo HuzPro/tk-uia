@@ -7,16 +7,13 @@ that cannot disagree with where the tab actually is.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from tkinter import ttk
+from typing import Any
 
 
 class TkTabStrip:
     """One notebook's strip, as the scan sees it."""
 
-    def __init__(self, notebook: ttk.Notebook) -> None:
+    def __init__(self, notebook: Any) -> None:
         self._notebook = notebook
 
     def settle(self) -> None:

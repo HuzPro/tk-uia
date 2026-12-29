@@ -5,7 +5,7 @@ A guess by convention, not a fact from Tk, which is why `enable()` never makes i
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -121,7 +121,12 @@ def _the_lines_this_row_holds(row: TkWidget) -> Iterator[tuple[TkWidget, ...]]:
     packed: list[TkWidget] = []
     gridded: dict[int, list[tuple[int, TkWidget]]] = {}
     for child in row.winfo_children():
-        placement = child.grid_info() if child.winfo_manager() == "grid" else {}
+        grid_info = getattr(child, "grid_info", None)
+        placement: Mapping[str, object] = (
+            grid_info()
+            if child.winfo_manager() == "grid" and grid_info is not None
+            else {}
+        )
         if placement:
             gridded.setdefault(int(str(placement["row"])), []).append(
                 (int(str(placement["column"])), child)
